@@ -138,7 +138,9 @@ restart. The stack keeps the default.
 - The `ai-inference` app is installed and healthy (Chapter 4). This command reports
   `"status":"healthy"` and `"db":"connected"`:
 
-        sudo docker exec litellm python3 -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:4000/health/readiness').read().decode())"
+        U=http://127.0.0.1:4000/health/readiness
+        sudo docker exec litellm python3 -c \
+            "import urllib.request; print(urllib.request.urlopen('$U').read().decode())"
 
 #### About this task
 
@@ -158,10 +160,12 @@ command line. Run it once: every run creates another valid key.
 2. Create the key:
 
         sudo docker exec litellm python3 -c "import json, os, urllib.request as u; \
-        body = json.dumps({'models': ['local-coder', 'local-fast', 'local-coder-moe', 'local-embed', 'local-rerank'], \
+        body = json.dumps({'models': ['local-coder', 'local-fast', 'local-coder-moe', \
+        'local-embed', 'local-rerank'], \
         'metadata': {'client': 'open-webui'}}).encode(); \
         req = u.Request('http://127.0.0.1:4000/key/generate', data=body, \
-        headers={'Authorization': 'Bearer ' + os.environ['LITELLM_MASTER_KEY'], 'Content-Type': 'application/json'}); \
+        headers={'Authorization': 'Bearer ' + os.environ['LITELLM_MASTER_KEY'], \
+        'Content-Type': 'application/json'}); \
         print(json.load(u.urlopen(req))['key'])"
 
     The command prints the new key, which starts with `sk-`. Copy it; it is `<litellm-webui-key>`.
@@ -173,7 +177,8 @@ command line. Run it once: every run creates another valid key.
         printf 'Key: '; read -rs K; echo
         printf 'Authorization: Bearer %s\n' "$K" |
           sudo docker exec -i llama-swap curl -sS -H @- http://litellm:4000/v1/models |
-          python3 -c "import json, sys; print(sorted(m['id'] for m in json.load(sys.stdin)['data']))"
+          python3 -c "import json, sys; \
+            print(sorted(m['id'] for m in json.load(sys.stdin)['data']))"
         unset K
 
     The output is
@@ -222,19 +227,23 @@ and copies it to the server.
 
 6. Check that no placeholder of the example file is left:
 
-        grep -v '^#' ~/.config/local-agent-stack/secrets/web.env | grep -n -E 'change-me|example\.com'
+        grep -v '^#' ~/.config/local-agent-stack/secrets/web.env |
+          grep -n -E 'change-me|example\.com'
 
     The command prints nothing. A line that it prints still holds a placeholder.
 
 7. Check that `web.env` and `edge.env` name the same domain:
 
-        grep -h '^LAB_DOMAIN=' ~/.config/local-agent-stack/secrets/edge.env ~/.config/local-agent-stack/secrets/web.env | sort -u | wc -l
+        grep -h '^LAB_DOMAIN=' ~/.config/local-agent-stack/secrets/edge.env \
+            ~/.config/local-agent-stack/secrets/web.env | sort -u | wc -l
 
     The output is `1`.
 
 8. Check that `web.env` and `rag.env` share the database password and the docling key:
 
-        for v in PG_PASSWORD DOCLING_API_KEY; do grep -h "^$v=" ~/.config/local-agent-stack/secrets/rag.env ~/.config/local-agent-stack/secrets/web.env | sort -u | wc -l; done
+        for v in PG_PASSWORD DOCLING_API_KEY; do grep -h "^$v=" \
+            ~/.config/local-agent-stack/secrets/rag.env \
+            ~/.config/local-agent-stack/secrets/web.env | sort -u | wc -l; done
 
     The output is `1` twice.
 
@@ -244,7 +253,8 @@ and copies it to the server.
 
 10. On TrueNAS, let Compose check the file against the app's compose file. This starts nothing:
 
-        sudo docker compose --env-file /mnt/tank/ai/secrets/web.env -f /mnt/tank/ai/stacks/local-agent-stack/stack/web/compose.yaml config -q
+        sudo docker compose --env-file /mnt/tank/ai/secrets/web.env \
+            -f /mnt/tank/ai/stacks/local-agent-stack/stack/web/compose.yaml config -q
 
     The command prints nothing. If a required value is missing, Compose names the variable.
 
@@ -335,7 +345,8 @@ The template of `rag.env`, for reference:
 1. On TrueNAS, let Compose check the environment file against the compose file. This starts
    nothing:
 
-        sudo docker compose --env-file /mnt/tank/ai/secrets/rag.env -f /mnt/tank/ai/stacks/local-agent-stack/stack/rag/compose.yaml config -q
+        sudo docker compose --env-file /mnt/tank/ai/secrets/rag.env \
+            -f /mnt/tank/ai/stacks/local-agent-stack/stack/rag/compose.yaml config -q
 
     The command prints nothing. If a required value is missing, Compose names the variable.
 
@@ -363,7 +374,8 @@ The template of `rag.env`, for reference:
 
 7. Wait until the three containers report healthy:
 
-        sudo docker ps --filter name=pgvector --filter name=docling --filter name=oikb --format '{{.Names}} {{.Status}}'
+        sudo docker ps --filter name=pgvector --filter name=docling --filter name=oikb \
+            --format '{{.Names}} {{.Status}}'
 
     Each line ends with `(healthy)`. `docling` loads its models first; its health check allows
     180 seconds for the start.
@@ -408,20 +420,25 @@ The `oikb` service runs the sync daemon as UID and GID 568, with the share mount
 
 3. Check that the document parser is ready:
 
-        sudo docker exec docling python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:5001/ready', timeout=5).status)"
+        U=http://127.0.0.1:5001/ready
+        sudo docker exec docling python -c \
+            "import urllib.request; print(urllib.request.urlopen('$U', timeout=5).status)"
 
     The output is `200`.
 
 4. Check that `oikb` can read the share and write its state directory:
 
-        sudo docker exec oikb python -c "import os; print(os.listdir('/data/docs')); print(os.access('/state', os.W_OK))"
+        sudo docker exec oikb python -c \
+            "import os; print(os.listdir('/data/docs')); print(os.access('/state', os.W_OK))"
 
     The first line lists the files at the top of the share (`[]` while it is empty); the second
     line is `True`.
 
 5. Display the health report of `oikb`:
 
-        sudo docker exec oikb python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/health').read().decode())"
+        U=http://127.0.0.1:8080/health
+        sudo docker exec oikb python -c \
+            "import urllib.request; print(urllib.request.urlopen('$U').read().decode())"
 
     The report lists each source with its last sync, its file counts and its error. The source
     `rag-docs` shows an error until the knowledge base is configured.
@@ -572,7 +589,9 @@ with [Build the MCP hub image on TrueNAS](#build-the-mcp-hub-image-on-truenas).
 4. Optional: on the workstation, with the GitHub CLI (`gh`) installed and logged in, verify the
    provenance of the image. Replace `<digest>` with the digest of step 3:
 
-        gh attestation verify oci://ghcr.io/corytron/local-agent-stack-mcp-hub@sha256:<digest> --repo corytron/local-agent-stack
+        gh attestation verify \
+            oci://ghcr.io/corytron/local-agent-stack-mcp-hub@sha256:<digest> \
+            --repo corytron/local-agent-stack
 
     The command reports a successful verification. The attestation was signed by the workflow
     `.github/workflows/mcp-hub-image.yml` of the repository.
@@ -607,7 +626,8 @@ was not measured; it depends on the download of the base image and the packages.
 
 1. Build the image:
 
-        sudo docker build --pull -t local-agent-stack-mcp-hub:0.15.0-local /mnt/tank/ai/stacks/local-agent-stack/stack/web/mcp-hub
+        sudo docker build --pull -t local-agent-stack-mcp-hub:0.15.0-local \
+            /mnt/tank/ai/stacks/local-agent-stack/stack/web/mcp-hub
 
     Docker prints each step of the Dockerfile and ends by naming the tagged image. An error in a
     `RUN` step stops the build and prints the failing command's output.
@@ -672,7 +692,8 @@ desired-state file, edit the app and use the four lines of
     runs on a workstation: remove the image and the build cache afterwards, and Docker Engine too
     if you installed it only for this. On the workstation:
 
-        docker build -t local-agent-stack-mcp-hub:0.15.0-local ~/local-agent-stack/stack/web/mcp-hub
+        docker build -t local-agent-stack-mcp-hub:0.15.0-local \
+            ~/local-agent-stack/stack/web/mcp-hub
         docker save -o /tmp/mcp-hub.tar local-agent-stack-mcp-hub:0.15.0-local
         scp /tmp/mcp-hub.tar truenas_admin@192.0.2.10:/mnt/tank/ai/stacks/
         rm /tmp/mcp-hub.tar
@@ -706,7 +727,8 @@ first start. The installation itself does not need `ai-edge`; signing in does.
 
 1. On TrueNAS, let Compose check the environment file once more:
 
-        sudo docker compose --env-file /mnt/tank/ai/secrets/web.env -f /mnt/tank/ai/stacks/local-agent-stack/stack/web/compose.yaml config -q
+        sudo docker compose --env-file /mnt/tank/ai/secrets/web.env \
+            -f /mnt/tank/ai/stacks/local-agent-stack/stack/web/compose.yaml config -q
 
     The command prints nothing.
 
@@ -732,7 +754,8 @@ first start. The installation itself does not need `ai-edge`; signing in does.
 
 6. Wait until the three containers report healthy:
 
-        sudo docker ps --filter name=open-webui --filter name=searxng --filter name=mcp-hub --format '{{.Names}} {{.Status}}'
+        sudo docker ps --filter name=open-webui --filter name=searxng --filter name=mcp-hub \
+            --format '{{.Names}} {{.Status}}'
 
     Each line ends with `(healthy)`.
 
@@ -757,13 +780,15 @@ The `ai-web` app is listed in **Apps** > **Installed**, and its three containers
 
 2. Check that Open WebUI created the `vector` extension in PostgreSQL:
 
-        sudo docker exec pgvector psql -U openwebui -d openwebui -c "SELECT extversion FROM pg_extension WHERE extname = 'vector';"
+        sudo docker exec pgvector psql -U openwebui -d openwebui \
+            -c "SELECT extversion FROM pg_extension WHERE extname = 'vector';"
 
     The output has one row with the version of the extension (`0.8.7` for this image).
 
 3. Check that Open WebUI reaches the document parser:
 
-        sudo docker exec open-webui curl -s -o /dev/null -w '%{http_code}\n' http://docling:5001/health
+        sudo docker exec open-webui curl -s -o /dev/null -w '%{http_code}\n' \
+            http://docling:5001/health
 
     The output is `200`.
 
@@ -891,7 +916,8 @@ correct it on the same page and click **Save**.
           sudo docker exec -i open-webui curl -s -H @- -H 'Content-Type: application/json' \
             -d '{"model":"local-embed","input":"pgvector adds vector search to PostgreSQL"}' \
             http://litellm:4000/v1/embeddings |
-          python3 -c "import json, sys; print(len(json.load(sys.stdin)['data'][0]['embedding']))"
+          python3 -c "import json, sys; \
+            print(len(json.load(sys.stdin)['data'][0]['embedding']))"
 
     The output is `1024`, the vector size of the embedding model.
 
@@ -899,7 +925,9 @@ correct it on the same page and click **Save**.
 
         printf 'Authorization: Bearer %s\n' "$K" |
           sudo docker exec -i open-webui curl -s -H @- -H 'Content-Type: application/json' \
-            -d '{"model":"local-rerank","query":"what is pgvector","documents":["pgvector adds vector search to PostgreSQL","bananas are yellow"],"top_n":2}' \
+            -d '{"model":"local-rerank","query":"what is pgvector",
+                 "documents":["pgvector adds vector search to PostgreSQL","bananas are yellow"],
+                 "top_n":2}' \
             http://litellm:4000/v1/rerank
         unset K
 
@@ -950,7 +978,9 @@ bypass LiteLLM's keys and logs.
         L=$(sudo sed -n 's/^LLAMA_SWAP_API_KEY=//p' /mnt/tank/ai/secrets/inference.env)
         printf 'Authorization: Bearer %s\n' "$L" |
           sudo docker exec -i open-webui curl -s -H @- -H 'Content-Type: application/json' \
-            -d '{"model":"rerank","query":"what is pgvector","documents":["pgvector adds vector search to PostgreSQL","bananas are yellow"],"top_n":2}' \
+            -d '{"model":"rerank","query":"what is pgvector",
+                 "documents":["pgvector adds vector search to PostgreSQL","bananas are yellow"],
+                 "top_n":2}' \
             http://llama-swap:8080/v1/rerank
         unset L
 
@@ -1100,7 +1130,8 @@ The next task sets the knowledge base ID and puts the files on the server.
 
 2. Check that `rag.env` has no placeholder and an ID:
 
-        grep -v '^#' ~/.config/local-agent-stack/secrets/rag.env | grep -n -E 'placeholder|change-me|^OIKB_KB_ID=$'
+        grep -v '^#' ~/.config/local-agent-stack/secrets/rag.env |
+          grep -n -E 'placeholder|change-me|^OIKB_KB_ID=$'
 
     The command prints nothing.
 
@@ -1123,7 +1154,8 @@ The next task sets the knowledge base ID and puts the files on the server.
 
 6. Wait until `pgvector`, `docling` and `oikb` report healthy:
 
-        sudo docker ps --filter name=pgvector --filter name=docling --filter name=oikb --format '{{.Names}} {{.Status}}'
+        sudo docker ps --filter name=pgvector --filter name=docling --filter name=oikb \
+            --format '{{.Names}} {{.Status}}'
 
 7. Redeploy `ai-web`, which gives the MCP hub the `kb-reader` key:
 
@@ -1131,7 +1163,8 @@ The next task sets the knowledge base ID and puts the files on the server.
 
 8. Wait until `open-webui`, `searxng` and `mcp-hub` report healthy:
 
-        sudo docker ps --filter name=open-webui --filter name=searxng --filter name=mcp-hub --format '{{.Names}} {{.Status}}'
+        sudo docker ps --filter name=open-webui --filter name=searxng --filter name=mcp-hub \
+            --format '{{.Names}} {{.Status}}'
 
 #### Results
 
@@ -1199,7 +1232,9 @@ require `OIKB_API_KEY`, which the commands read from the container's environment
 
 2. Display the health report:
 
-        sudo docker exec oikb python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/health').read().decode())"
+        U=http://127.0.0.1:8080/health
+        sudo docker exec oikb python -c \
+            "import urllib.request; print(urllib.request.urlopen('$U').read().decode())"
 
     The source `rag-docs` shows the time of its last sync and its file counts, and no error.
 
@@ -1280,19 +1315,23 @@ favicon cache is in memory.
 
 2. Run a search through the JSON API, as Open WebUI does:
 
-        sudo docker exec open-webui curl -s 'http://searxng:8080/search?q=test&format=json' | head -c 300
+        sudo docker exec open-webui curl -s 'http://searxng:8080/search?q=test&format=json' |
+          head -c 300
 
     The output is the beginning of a JSON document with the query and its results.
 
 3. Count the results:
 
-        sudo docker exec open-webui curl -s 'http://searxng:8080/search?q=test&format=json' | python3 -c "import json, sys; print(len(json.load(sys.stdin)['results']))"
+        sudo docker exec open-webui curl -s 'http://searxng:8080/search?q=test&format=json' |
+          python3 -c "import json, sys; print(len(json.load(sys.stdin)['results']))"
 
     The output is a number greater than zero.
 
 4. Run a search in the IT category, which uses the developer engines:
 
-        sudo docker exec open-webui curl -s 'http://searxng:8080/search?q=pgvector&categories=it&format=json' | python3 -c "import json, sys; print(len(json.load(sys.stdin)['results']))"
+        sudo docker exec open-webui curl -s \
+            'http://searxng:8080/search?q=pgvector&categories=it&format=json' |
+          python3 -c "import json, sys; print(len(json.load(sys.stdin)['results']))"
 
     The output is a number greater than zero.
 
@@ -1372,7 +1411,8 @@ requests of the session send it back. Each answer is either plain JSON or an eve
 
 3. Check that the hub refuses a request without the token, and a foreign `Host` header:
 
-        sudo docker exec open-webui curl -s -o /dev/null -w '%{http_code}\n' -X POST http://mcp-hub:8096/servers/fetch/mcp
+        sudo docker exec open-webui curl -s -o /dev/null -w '%{http_code}\n' -X POST \
+            http://mcp-hub:8096/servers/fetch/mcp
         printf 'Authorization: Bearer %s\n' "$T" |
           sudo docker exec -i open-webui curl -s -o /dev/null -w '%{http_code}\n' -H @- \
             -H 'Host: evil.example.com' http://mcp-hub:8096/status
@@ -1389,7 +1429,9 @@ requests of the session send it back. Each answer is either plain JSON or an eve
           sudo docker exec -i open-webui curl -s -i http://mcp-hub:8096/servers/$N/mcp \
             -H @- -H 'Content-Type: application/json' \
             -H 'Accept: application/json, text/event-stream' \
-            -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}'
+            -d '{"jsonrpc":"2.0","id":1,"method":"initialize",
+                 "params":{"protocolVersion":"2025-06-18","capabilities":{},
+                 "clientInfo":{"name":"check","version":"0"}}}'
 
     The status line shows `200`, and the JSON result holds `protocolVersion` and a
     `serverInfo` with the server's name and version. For `fetch`, the name is `mcp-fetch` and the
@@ -1405,9 +1447,11 @@ requests of the session send it back. Each answer is either plain JSON or an eve
 7. Complete the start of the session:
 
         printf 'Authorization: Bearer %s\n' "$T" |
-          sudo docker exec -i open-webui curl -s -o /dev/null -w '%{http_code}\n' http://mcp-hub:8096/servers/$N/mcp \
+          sudo docker exec -i open-webui curl -s -o /dev/null -w '%{http_code}\n' \
+            http://mcp-hub:8096/servers/$N/mcp \
             -H @- -H "Mcp-Session-Id: $S" -H 'MCP-Protocol-Version: 2025-06-18' \
-            -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+            -H 'Content-Type: application/json' \
+            -H 'Accept: application/json, text/event-stream' \
             -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'
 
     The output is a status in the 200 range; a notification has no result.
@@ -1417,7 +1461,8 @@ requests of the session send it back. Each answer is either plain JSON or an eve
         printf 'Authorization: Bearer %s\n' "$T" |
           sudo docker exec -i open-webui curl -s http://mcp-hub:8096/servers/$N/mcp \
             -H @- -H "Mcp-Session-Id: $S" -H 'MCP-Protocol-Version: 2025-06-18' \
-            -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+            -H 'Content-Type: application/json' \
+            -H 'Accept: application/json, text/event-stream' \
             -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 
     The result lists the tools of the server, as in the table above, each with its description and
@@ -1428,8 +1473,10 @@ requests of the session send it back. Each answer is either plain JSON or an eve
         printf 'Authorization: Bearer %s\n' "$T" |
           sudo docker exec -i open-webui curl -s http://mcp-hub:8096/servers/kb/mcp \
             -H @- -H "Mcp-Session-Id: $S" -H 'MCP-Protocol-Version: 2025-06-18' \
-            -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-            -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_knowledge_bases","arguments":{}}}'
+            -H 'Content-Type: application/json' \
+            -H 'Accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":3,"method":"tools/call",
+                 "params":{"name":"list_knowledge_bases","arguments":{}}}'
 
     The result names the `rag-docs` knowledge base and its ID. An authentication error means that
     `KB_READER_TOKEN` is empty or wrong, or that `ai-web` was not redeployed after it was set.
@@ -1751,7 +1798,11 @@ To generate a new random secret on the workstation in the same form as `tools/se
 letters and digits), run:
 
 ```
-python3 -c "import secrets, string; print(''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(48)))"
+python3 - <<'EOF'
+import secrets, string
+chars = string.ascii_letters + string.digits
+print(''.join(secrets.choice(chars) for _ in range(48)))
+EOF
 ```
 
 ### Rotate the LiteLLM key of Open WebUI
@@ -1788,7 +1839,8 @@ reranker key. A new key goes into all three, and then into `web.env`.
           sudo docker exec -i litellm python3 -c "import json, os, sys, urllib.request as u; \
         body = json.dumps({'keys': [sys.stdin.readline().strip()]}).encode(); \
         req = u.Request('http://127.0.0.1:4000/key/delete', data=body, \
-        headers={'Authorization': 'Bearer ' + os.environ['LITELLM_MASTER_KEY'], 'Content-Type': 'application/json'}); \
+        headers={'Authorization': 'Bearer ' + os.environ['LITELLM_MASTER_KEY'], \
+        'Content-Type': 'application/json'}); \
         print(u.urlopen(req).read().decode())"
 
     The response lists the deleted key under `deleted_keys`.

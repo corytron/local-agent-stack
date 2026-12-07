@@ -158,7 +158,8 @@ exactly what the release names.
 
 6. Wait until every download has stopped:
 
-        sudo docker wait dl-coder dl-coder-mmproj dl-coder-moe dl-coder-moe-mmproj dl-embed dl-rerank
+        sudo docker wait dl-coder dl-coder-mmproj dl-coder-moe dl-coder-moe-mmproj \
+            dl-embed dl-rerank
 
     The command returns when the last container stops, and prints one exit code per container.
     Six lines of `0` mean that every download completed.
@@ -175,7 +176,8 @@ exactly what the release names.
 
 8. Remove the download containers:
 
-        sudo docker rm dl-coder dl-coder-mmproj dl-coder-moe dl-coder-moe-mmproj dl-embed dl-rerank
+        sudo docker rm dl-coder dl-coder-mmproj dl-coder-moe dl-coder-moe-mmproj \
+            dl-embed dl-rerank
 
 #### Results
 
@@ -641,7 +643,8 @@ error ([Recreate the pgvector dataset with the Generic preset](#recreate-the-pgv
 
 2. Confirm that no database was created:
 
-        sudo test -e /mnt/tank/ai/appdata/litellm-db/pgdata/PG_VERSION && echo initialized || echo empty
+        sudo test -e /mnt/tank/ai/appdata/litellm-db/pgdata/PG_VERSION &&
+            echo initialized || echo empty
 
     The output is `empty`. If it is `initialized`, PostgreSQL created its database, and the error
     has another cause; do not continue with this task, and see Chapter 11.
@@ -703,7 +706,8 @@ for a minute or more.
 2. Confirm that the running `coder` process uses the new configuration, by printing its command
    line:
 
-        sudo docker exec llama-swap sh -c 'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
+        sudo docker exec llama-swap sh -c \
+            'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
           curl -fsS -H @- http://127.0.0.1:8080/running' |
           python3 -c "import json, sys; \
             [print(m['model'], '|', ' '.join(m['cmd'].split())) \
@@ -743,7 +747,8 @@ to `curl` on standard input from the TrueNAS shell.
 
 2. List the loaded models and their state:
 
-        sudo docker exec llama-swap sh -c 'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
+        sudo docker exec llama-swap sh -c \
+            'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
           curl -fsS -H @- http://127.0.0.1:8080/running' |
           python3 -c "import json, sys; \
             [print(m['model'], m['state']) for m in json.load(sys.stdin)['running']]"
@@ -966,7 +971,8 @@ is the text alone. Chapter 9 sends the same image as the optional evaluation cas
 
 1. Ask `llama-server` which inputs `coder` accepts:
 
-        sudo docker exec llama-swap sh -c 'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
+        sudo docker exec llama-swap sh -c \
+            'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
           curl -fsS -H @- http://127.0.0.1:8080/upstream/coder/props' |
           grep -o '"vision":[a-z]*'
 
@@ -978,7 +984,8 @@ is the text alone. Chapter 9 sends the same image as the optional evaluation cas
 2. Display the projector's lines in the log:
 
         sudo docker logs llama-swap 2>&1 |
-          grep -E 'loaded multimodal model|mtmd_context.*compute buffer size|image tokens' | tail -n 3
+          grep -E 'loaded multimodal model|mtmd_context.*compute buffer size|image tokens' |
+          tail -n 3
 
     The output has three lines from the last load of `coder`:
 
@@ -1004,9 +1011,12 @@ is the text alone. Chapter 9 sends the same image as the optional evaluation cas
 
         time printf 'Authorization: Bearer %s\n' "$MK" |
           sudo docker exec -i llama-swap curl -sS -H @- -H 'Content-Type: application/json' \
-            -d '{"model": "local-fast", "max_tokens": 32, "messages": [{"role": "user", "content": [
-                 {"type": "image_url", "image_url": {"url": "data:image/png;base64,'"$IMG64"'"}},
-                 {"type": "text", "text": "Reply with the text in the image and nothing else."}]}]}' \
+            -d '{"model": "local-fast", "max_tokens": 32,
+                 "messages": [{"role": "user", "content": [
+                   {"type": "image_url",
+                    "image_url": {"url": "data:image/png;base64,'"$IMG64"'"}},
+                   {"type": "text",
+                    "text": "Reply with the text in the image and nothing else."}]}]}' \
             http://litellm:4000/v1/chat/completions |
           python3 -c "import json, sys; d = json.load(sys.stdin); \
             print(d['choices'][0]['message']['content'] if 'choices' in d else d)"
@@ -1021,9 +1031,12 @@ is the text alone. Chapter 9 sends the same image as the optional evaluation cas
         printf 'Authorization: Bearer %s\n' "$MK" |
           sudo docker exec -i llama-swap curl -sS -H @- -H 'Content-Type: application/json' \
             -H 'anthropic-version: 2023-06-01' \
-            -d '{"model": "local-haiku", "max_tokens": 32, "messages": [{"role": "user", "content": [
-                 {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "'"$IMG64"'"}},
-                 {"type": "text", "text": "Reply with the text in the image and nothing else."}]}]}' \
+            -d '{"model": "local-haiku", "max_tokens": 32,
+                 "messages": [{"role": "user", "content": [
+                   {"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                    "data": "'"$IMG64"'"}},
+                   {"type": "text",
+                    "text": "Reply with the text in the image and nothing else."}]}]}' \
             http://litellm:4000/v1/messages |
           python3 -c "import json, sys; d = json.load(sys.stdin); \
             print(''.join(b.get('text', '') for b in d.get('content', []) \
@@ -1272,12 +1285,17 @@ Table: Rotating the inference secrets
 | `LITELLM_DB_PASSWORD` | The `litellm` role in the `litellm-db` database, which keeps the value of the first start | [Change the LiteLLM database password](#change-the-litellm-database-password) |
 | `LITELLM_SALT_KEY` | The data that LiteLLM encrypted in its database | Never change it |
 
-Each procedure starts with a new value in the form that `tools/secrets.py` generates. Print one on
-the workstation; the two keys start with `sk-`, the database password does not:
+Each procedure starts with a new value in the form that `tools/secrets.py` generates. Print new
+values on the workstation. The first line of the output is a new key, which starts with `sk-`; the
+second is a new database password, which does not:
 
 ```
-python3 -c "import secrets, string; print('sk-' + ''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(48)))"
-python3 -c "import secrets, string; print(''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(48)))"
+python3 - <<'EOF'
+import secrets, string
+chars = string.ascii_letters + string.digits
+print('sk-' + ''.join(secrets.choice(chars) for _ in range(48)))
+print(''.join(secrets.choice(chars) for _ in range(48)))
+EOF
 ```
 
 Each procedure redeploys `ai-inference`, which reloads the GPU model. Run it while no client needs
@@ -1383,7 +1401,8 @@ it on both sides at once. A copy outside the app, such as Open WebUI's reranker 
 5. Check that llama-swap accepts the new key, which the command reads from the container's
    environment:
 
-        sudo docker exec llama-swap sh -c 'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
+        sudo docker exec llama-swap sh -c \
+            'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
           curl -sS -o /dev/null -w "%{http_code}\n" -H @- http://127.0.0.1:8080/running'
 
     The output is `200`.
@@ -1806,16 +1825,18 @@ Table: Thread settings of coder
 2. Measure generation with 4 threads, with the other production flags of `coder`:
 
         sudo bash tools/bench.sh --mode server \
-          -m Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf -c 65536 -u 512 \
-          -- -ngl 99 -fa on -ctk q8_0 -ctv q8_0 -ot token_embd.weight=CPU --spec-type draft-mtp -t 4
+            -m Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf -c 65536 -u 512 \
+            -- -ngl 99 -fa on -ctk q8_0 -ctv q8_0 -ot token_embd.weight=CPU \
+            --spec-type draft-mtp -t 4
 
     The table has one row. Note its **generation t/s**.
 
 3. Repeat the measurement with 16 threads:
 
         sudo bash tools/bench.sh --mode server \
-          -m Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf -c 65536 -u 512 \
-          -- -ngl 99 -fa on -ctk q8_0 -ctv q8_0 -ot token_embd.weight=CPU --spec-type draft-mtp -t 16
+            -m Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf -c 65536 -u 512 \
+            -- -ngl 99 -fa on -ctk q8_0 -ctv q8_0 -ot token_embd.weight=CPU \
+            --spec-type draft-mtp -t 16
 
     Compare its **generation t/s** with the row of step 2.
 
@@ -1826,8 +1847,9 @@ Table: Thread settings of coder
    TrueNAS shell, start a request in the background:
 
         sudo -v
+        PROMPT='Write a Python module that parses a CSV file of orders and prints totals'
         echo '{"model": "coder-fast", "max_tokens": 1024, "messages": [{"role": "user",
-          "content": "Write a Python module that parses a CSV file of orders and prints totals per customer."}]}' |
+          "content": "'"$PROMPT"' per customer."}]}' |
           sudo docker exec -i llama-swap sh -c 'body=$(cat)
             printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
             curl -sS -o /dev/null -d "$body" -H @- -H "Content-Type: application/json" \
@@ -1868,10 +1890,13 @@ sudo sed -e '/^  coder:$/,/^    ttl: 0$/s/^      -t 16$/      -t 4/' \
   sudo tee /mnt/tank/ai/appdata/llama-swap/config.yaml > /dev/null
 ```
 
-For `OMP_WAIT_POLICY=PASSIVE`, which adds an `env` list to the `coder` entry:
+For `OMP_WAIT_POLICY=PASSIVE`, which adds an `env` list to the `coder` entry, the expression is
+built in the variable `E` first, because it does not fit on one line:
 
 ```
-sudo sed -e '/^  coder:$/,/^    ttl: 0$/s/^    cmd: |$/    env:\n      - "OMP_WAIT_POLICY=PASSIVE"\n    cmd: |/' \
+E='/^  coder:$/,/^    ttl: 0$/s/^    cmd: |$/'
+E="$E"'    env:\n      - "OMP_WAIT_POLICY=PASSIVE"\n    cmd: |/'
+sudo sed -e "$E" \
   /mnt/tank/ai/stacks/local-agent-stack/stack/inference/llama-swap/config.yaml |
   sudo tee /mnt/tank/ai/appdata/llama-swap/config.yaml > /dev/null
 ```
@@ -1879,7 +1904,8 @@ sudo sed -e '/^  coder:$/,/^    ttl: 0$/s/^    cmd: |$/    env:\n      - "OMP_WA
 Check the copy:
 
 ```
-sudo grep -n -E '^ +-t [0-9]+$|"OMP_WAIT_POLICY' /mnt/tank/ai/appdata/llama-swap/config.yaml
+sudo grep -n -E '^ +-t [0-9]+$|"OMP_WAIT_POLICY' \
+    /mnt/tank/ai/appdata/llama-swap/config.yaml
 ```
 
 The output is the `-t` line of `coder` with the thread count you chose, and for the second variant
@@ -1922,10 +1948,11 @@ To see whether the chat template of `coder` declares parallel tool calls, ask it
 for its properties:
 
 ```
-sudo docker exec llama-swap sh -c 'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
+sudo docker exec llama-swap sh -c \
+    'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
   curl -fsS -H @- http://127.0.0.1:8080/upstream/coder/props' |
-  python3 -c "import json, sys; \
-    print(json.load(sys.stdin)['chat_template_caps'].get('supports_parallel_tool_calls'))"
+  python3 -c "import json, sys; caps = json.load(sys.stdin)['chat_template_caps']; \
+    print(caps.get('supports_parallel_tool_calls'))"
 ```
 
 The output is `True` or `False`.
@@ -1970,7 +1997,8 @@ replaces it through a compose override file.
 
     With a fallback, change its copy instead:
 
-        sudo sed -i 's/^captureBuffer: 0$/captureBuffer: 5/' /mnt/tank/ai/appdata/llama-swap/config.yaml
+        sudo sed -i 's/^captureBuffer: 0$/captureBuffer: 5/' \
+            /mnt/tank/ai/appdata/llama-swap/config.yaml
 
 3. Verify the copy:
 
@@ -1986,7 +2014,9 @@ replaces it through a compose override file.
 
 5. Confirm that `llama-swap` reads the copy:
 
-        sudo docker inspect llama-swap --format '{{range .Mounts}}{{println .Destination .Source}}{{end}}' | grep /app/config.yaml
+        sudo docker inspect llama-swap \
+            --format '{{range .Mounts}}{{println .Destination .Source}}{{end}}' |
+          grep /app/config.yaml
 
     The output is `/app/config.yaml /mnt/tank/ai/appdata/llama-swap/config.yaml`.
 
@@ -2001,7 +2031,8 @@ replaces it through a compose override file.
 
 8. Turn the capture off. With a fallback, change its copy back and redeploy:
 
-        sudo sed -i 's/^captureBuffer: 5$/captureBuffer: 0/' /mnt/tank/ai/appdata/llama-swap/config.yaml
+        sudo sed -i 's/^captureBuffer: 5$/captureBuffer: 0/' \
+            /mnt/tank/ai/appdata/llama-swap/config.yaml
         sudo midclt call -j app.redeploy ai-inference
 
     Without a fallback, edit the app, replace **Custom Config** with the four lines of
@@ -2009,11 +2040,14 @@ replaces it through a compose override file.
     [Install ai-inference with Install via YAML](#install-ai-inference-with-install-via-yaml), click
     **Save**, and delete the copy and the override file:
 
-        sudo rm /mnt/tank/ai/appdata/llama-swap/config.yaml /mnt/tank/ai/appdata/llama-swap/fallback.override.yaml
+        sudo rm /mnt/tank/ai/appdata/llama-swap/config.yaml \
+            /mnt/tank/ai/appdata/llama-swap/fallback.override.yaml
 
 9. Confirm the configuration that `llama-swap` reads:
 
-        sudo docker inspect llama-swap --format '{{range .Mounts}}{{println .Destination .Source}}{{end}}' | grep /app/config.yaml
+        sudo docker inspect llama-swap \
+            --format '{{range .Mounts}}{{println .Destination .Source}}{{end}}' |
+          grep /app/config.yaml
 
     Without a fallback, the source is
     `/mnt/tank/ai/stacks/local-agent-stack/stack/inference/llama-swap/config.yaml`. With a
@@ -2060,7 +2094,8 @@ What the direct route loses:
 
 1. On `c4dev`, read the llama-swap key from your copy of `inference.env`. The value is not printed:
 
-        LSK=$(sed -n 's/^LLAMA_SWAP_API_KEY=//p' ~/.config/local-agent-stack/secrets/inference.env)
+        LSK=$(sed -n 's/^LLAMA_SWAP_API_KEY=//p' \
+            ~/.config/local-agent-stack/secrets/inference.env)
 
 2. Send a request in the OpenAI format to `coder-fast`. Replace `lab.example.com` with your domain:
 
@@ -2077,7 +2112,8 @@ What the direct route loses:
 3. Send a request in the Anthropic format:
 
         printf 'Authorization: Bearer %s\n' "$LSK" |
-          curl -sS -H @- -H 'Content-Type: application/json' -H 'anthropic-version: 2023-06-01' \
+          curl -sS -H @- -H 'Content-Type: application/json' \
+            -H 'anthropic-version: 2023-06-01' \
             -d '{"model": "coder-fast", "max_tokens": 16,
                  "messages": [{"role": "user", "content": "Reply with the single word OK."}]}' \
             https://models.lab.example.com/v1/messages |
@@ -2119,9 +2155,11 @@ keep it for the next outage.
 
 #### Steps
 
-1. On `c4dev`, write the settings file:
+1. On `c4dev`, write the settings file. The variable `F` holds the path that the key helper reads,
+   with `$HOME` kept as text, so that the line fits; the file receives the path in full:
 
-        cat > ~/.config/local-agent-stack/claude-fallback.json <<'EOF'
+        F='$HOME/.config/local-agent-stack/secrets/inference.env'
+        cat > ~/.config/local-agent-stack/claude-fallback.json <<EOF
         {
           "env": {
             "ANTHROPIC_BASE_URL": "https://models.lab.example.com",
@@ -2137,25 +2175,29 @@ keep it for the next outage.
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "DISABLE_TELEMETRY": "1"
           },
-          "apiKeyHelper": "sed -n 's/^LLAMA_SWAP_API_KEY=//p' \"$HOME/.config/local-agent-stack/secrets/inference.env\"",
+          "apiKeyHelper": "sed -n 's/^LLAMA_SWAP_API_KEY=//p' \"$F\"",
           "skipWebFetchPreflight": true
         }
         EOF
 
 2. Put your domain into the file, from the `LAB_DOMAIN` that the profile block of Chapter 7 exports:
 
-        sed -i "s/lab\.example\.com/$LAB_DOMAIN/" ~/.config/local-agent-stack/claude-fallback.json
+        sed -i "s/lab\.example\.com/$LAB_DOMAIN/" \
+            ~/.config/local-agent-stack/claude-fallback.json
 
 3. Check the file:
 
-        python3 -m json.tool ~/.config/local-agent-stack/claude-fallback.json > /dev/null && echo valid
+        python3 -m json.tool ~/.config/local-agent-stack/claude-fallback.json > /dev/null &&
+            echo valid
         grep -c "https://models.$LAB_DOMAIN" ~/.config/local-agent-stack/claude-fallback.json
 
     The output is `valid` and `1`.
 
 4. Run a headless request in a repository:
 
-        CLAUDE_CODE_MAX_CONTEXT_TOKENS=65536 claude --settings ~/.config/local-agent-stack/claude-fallback.json -p "Reply with the word OK."
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS=65536 claude \
+            --settings ~/.config/local-agent-stack/claude-fallback.json \
+            -p "Reply with the word OK."
 
     The answer is `OK`.
 
@@ -2247,7 +2289,8 @@ This task switches from the TrueNAS shell, to see the swap and its cost. From Ch
 
 3. List the loaded models:
 
-        sudo docker exec llama-swap sh -c 'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
+        sudo docker exec llama-swap sh -c \
+            'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
           curl -fsS -H @- http://127.0.0.1:8080/running' |
           python3 -c "import json, sys; \
             [print(m['model'], m['state']) for m in json.load(sys.stdin)['running']]"
@@ -2268,7 +2311,8 @@ This task switches from the TrueNAS shell, to see the swap and its cost. From Ch
 
 6. Check that `coder-moe` loaded its own vision projector:
 
-        sudo docker exec llama-swap sh -c 'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
+        sudo docker exec llama-swap sh -c \
+            'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
           curl -fsS -H @- http://127.0.0.1:8080/upstream/coder-moe/props' |
           grep -o '"vision":[a-z]*'
         sudo docker logs llama-swap 2>&1 | grep 'loaded multimodal model' | tail -n 1

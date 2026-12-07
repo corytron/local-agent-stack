@@ -274,7 +274,8 @@ reads the module placement and speed from the system firmware.
 1. In the TrueNAS web interface, go to **System** > **Shell**.
 2. List the memory slots:
 
-        sudo dmidecode -t memory | grep -E '^\s+(Size|Locator|Bank Locator|Configured Memory Speed):'
+        sudo dmidecode -t memory |
+            grep -E '^\s+(Size|Locator|Bank Locator|Configured Memory Speed):'
 
     The command prints four lines for each slot. A populated slot shows `Size: 32 GB` and
     `Configured Memory Speed: 4800 MT/s`. An empty slot shows `Size: No Module Installed`.

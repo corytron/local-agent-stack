@@ -46,14 +46,17 @@ can contain request details: review them before you share them, as described in
         sudo docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}' > "$D/containers.txt"
         sh /mnt/tank/ai/stacks/local-agent-stack/tools/port-inventory.sh > "$D/ports.txt" 2>&1
         sudo docker stats --no-stream > "$D/stats.txt"
-        sudo docker network inspect ai-net --format '{{range .Containers}}{{println .Name}}{{end}}' > "$D/ai-net.txt"
+        sudo docker network inspect ai-net \
+            --format '{{range .Containers}}{{println .Name}}{{end}}' > "$D/ai-net.txt"
         cat /sys/module/zfs/parameters/zfs_arc_max > "$D/arc-max.txt"
         head -n 5 /proc/meminfo > "$D/memory.txt"
         sudo zfs list -r -o name,used,avail,mountpoint tank/ai > "$D/datasets.txt"
 
 4. Save the last two hours of every container's log:
 
-        for c in llama-swap litellm litellm-db pgvector docling oikb open-webui searxng mcp-hub caddy gpu-exporter; do sudo docker logs --since 2h "$c" > "$D/$c.log" 2>&1; done
+        for c in llama-swap litellm litellm-db pgvector docling oikb open-webui searxng \
+            mcp-hub caddy gpu-exporter; do \
+            sudo docker logs --since 2h "$c" > "$D/$c.log" 2>&1; done
 
 5. Save the TrueNAS logs that concern the apps and the driver:
 
@@ -87,13 +90,17 @@ can contain request details: review them before you share them, as described in
 
 2. Record the state of the server as `deploy.py` sees it:
 
-        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py --file ~/.config/local-agent-stack/desired.toml status > ~/diag-deploy.txt 2>&1
+        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
+            --file ~/.config/local-agent-stack/desired.toml status > ~/diag-deploy.txt 2>&1
 
 3. Record name resolution and the certificate of the gateway:
 
-        getent hosts chat.lab.example.com llm.lab.example.com models.lab.example.com mcp.lab.example.com search.lab.example.com > ~/diag-dns.txt
+        getent hosts chat.lab.example.com llm.lab.example.com models.lab.example.com \
+            mcp.lab.example.com search.lab.example.com > ~/diag-dns.txt
         resolvectl dns >> ~/diag-dns.txt 2>&1
-        echo | openssl s_client -connect llm.lab.example.com:443 -servername llm.lab.example.com 2>/dev/null | openssl x509 -noout -subject -issuer -enddate >> ~/diag-dns.txt
+        echo | openssl s_client -connect llm.lab.example.com:443 \
+            -servername llm.lab.example.com 2>/dev/null |
+            openssl x509 -noout -subject -issuer -enddate >> ~/diag-dns.txt
 
 4. Record the client versions and the MCP connections:
 
@@ -147,8 +154,12 @@ Table: GPU and driver problems
 | A container does not start, with an error that names `NVIDIA_REQUIRE_CUDA` or `cuda>=` | The image needs a newer CUDA version than the driver's 13.0 | Use a tag built on CUDA 12.x or 13.0. Never use llama.cpp `server-cuda13` or llama-swap `unified-cuda13` images |
 | `nvidia-smi` lists processes of a container that should not use the GPU | The image sets `NVIDIA_VISIBLE_DEVICES=all`, and `nvidia` is TrueNAS's default Docker runtime | Set `NVIDIA_VISIBLE_DEVICES: void` in that service's environment |
 | `nvidia-smi` lists `llama-server` processes for `embed` or `rerank` | The CPU-only models created a CUDA context. The stack sets `CUDA_VISIBLE_DEVICES=-1` for them to prevent this; that it does was not verified | Each such context costs about 0.3 GiB of VRAM (estimate). If `coder` no longer fits, open an issue with the `nvidia-smi` output |
-| Persistence mode reads `Disabled` after a restart | The Post Init command is missing, disabled or timed out | In **System** > **Advanced Settings** > **Init/Shutdown Scripts**, check `GPU persistence mode`: **When** `Post Init`, **Enabled**, **Timeout** `120` |
-| The power limit is back at the default after a restart | The Post Init command does not end with `nvidia-smi -pl <watts>` | Add it to the command, as in [Cap the GPU power limit](#cap-the-gpu-power-limit) |
+| Persistence mode reads `Disabled` after a restart | The `GPU persistence mode` task is missing, disabled, not set to **When** `Post Init`, or its stored command is damaged | Read `/var/log/gpu.log` (next rows). Then run steps 1 to 6 of [Add the GPU Post Init command](#add-the-gpu-post-init-command): the command creates the task or repairs the existing one |
+| The power limit is back at the default after a restart | The task was created with the default limit, or the task failed before it set the limit | Read `/var/log/gpu.log`. To set a cap, run [Add the GPU Post Init command](#add-the-gpu-post-init-command) again with `W` set to the cap |
+| The stored command contains a space after a hyphen, such as `nvidia-smi - pm 1` or `- pl` (seen in the output of `sudo midclt call initshutdownscript.query`) | The command was typed or pasted into the **Init/Shutdown Scripts** form from a printed guide, and a line break became a space. The damaged command fails at every boot without a message | Run [Add the GPU Post Init command](#add-the-gpu-post-init-command) again: it updates the existing task with the correct command. Do not edit the command in the form |
+| `/var/log/gpu.log` does not exist after a restart | The task did not run: it is missing, disabled or not set to **When** `Post Init`, or it was set up from an earlier release of this guide, which kept no log | Run [Add the GPU Post Init command](#add-the-gpu-post-init-command), restart, and read the log again |
+| The last line of `/var/log/gpu.log` is not `Enabled, <W>.00 W` | The lines above it show which `nvidia-smi` call failed. No `nvidia-smi` output after the date means the driver did not answer within two minutes | Fix the cause the log names; for a driver that does not answer, see the `no devices were found` row. A run that ends without that line is recorded as a failed task |
+| The power limit is right while an app uses the GPU and back at the default after the app stops | Persistence mode is off. A running GPU app keeps the driver initialized, which hides a missing persistence mode | Stop every app that uses the GPU, then check with `nvidia-smi --query-gpu=persistence_mode,power.limit --format=csv`. If persistence mode reads `Disabled`, see the first row of this table |
 | The GPU worked before a TrueNAS update and not after | The update changed the driver, or the setting did not carry over | Run [Check the stack after a TrueNAS update](#check-the-stack-after-a-truenas-update) |
 
 !!! caution
@@ -523,7 +534,8 @@ for 30,000 tokens (estimate).
 
 1. Count the re-processing events in the last half hour:
 
-        sudo docker logs --since 30m llama-swap 2>&1 | grep -c 'Forcing full prompt re-processing'
+        sudo docker logs --since 30m llama-swap 2>&1 |
+            grep -c 'Forcing full prompt re-processing'
 
 2. For Claude Code, make sure `CLAUDE_CODE_ATTRIBUTION_HEADER=0` is set, so that the system prompt
    starts identically in every request. `claude-local` sets it.
@@ -633,7 +645,8 @@ swapping.
 
 4. Verify that `coder` is loaded:
 
-        sudo docker exec llama-swap sh -c 'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
+        sudo docker exec llama-swap \
+            sh -c 'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
           curl -fsS -H @- http://127.0.0.1:8080/running'
 
     The list shows `coder`, `embed` and `rerank`.
@@ -702,7 +715,8 @@ the release.
 
 1. Test the JSON API from another container:
 
-        sudo docker exec open-webui curl -s -o /dev/null -w '%{http_code}\n' 'http://searxng:8080/search?q=test&format=json'
+        sudo docker exec open-webui curl -s -o /dev/null -w '%{http_code}\n' \
+            'http://searxng:8080/search?q=test&format=json'
 
     The output is `200`. Continue if it is `403`.
 
@@ -740,9 +754,11 @@ the second check.
 1. On the workstation, compare the token's length with the server's, without printing either:
 
         printf '%s' "$MCP_HUB_TOKEN" | wc -c
-        ssh -t truenas_admin@192.0.2.10 "sudo sed -n 's/^MCP_HUB_TOKEN=//p' /mnt/tank/ai/secrets/web.env | tr -d '\n' | wc -c"
+        web_env=/mnt/tank/ai/secrets/web.env
+        ssh -t truenas_admin@192.0.2.10 \
+            "sudo sed -n 's/^MCP_HUB_TOKEN=//p' $web_env | tr -d '\n' | wc -c"
 
-    Both commands print the same number. If not, copy the value from `web.env` into
+    The two counts are the same. If not, copy the value from `web.env` into
     `~/.config/local-agent-stack/client.env` and open a new terminal.
 
 2. Test the hub through Caddy:
@@ -817,7 +833,9 @@ covers the server, answers in place of the public resolvers.
 
 7. From the workstation, verify the certificate:
 
-        echo | openssl s_client -connect chat.lab.example.com:443 -servername chat.lab.example.com 2>/dev/null | openssl x509 -noout -subject -issuer -enddate
+        echo | openssl s_client -connect chat.lab.example.com:443 \
+            -servername chat.lab.example.com 2>/dev/null |
+            openssl x509 -noout -subject -issuer -enddate
 
     The subject is `CN = *.lab.example.com`, and the issuer is a Let's Encrypt production
     authority.
@@ -841,7 +859,11 @@ app is redeployed.
 
 1. Create a new password. Use letters and digits only, because the password goes into a URL:
 
-        python3 -c 'import secrets, string; a = string.ascii_letters + string.digits; print("".join(secrets.choice(a) for _ in range(48)))'
+        python3 - <<'EOF'
+        import secrets, string
+        a = string.ascii_letters + string.digits
+        print("".join(secrets.choice(a) for _ in range(48)))
+        EOF
 
 2. Set `PG_PASSWORD=<new>` in both `rag.env` and `web.env` in `~/.config/local-agent-stack/secrets/`
    on the workstation, and copy both files to the server as in
@@ -849,8 +871,9 @@ app is redeployed.
 
 3. On TrueNAS, change the password of the `openwebui` role to the value of the server's `rag.env`:
 
-        sudo sed -n "s/^PG_PASSWORD=\(.*\)$/ALTER ROLE openwebui PASSWORD '\1';/p" /mnt/tank/ai/secrets/rag.env |
-          sudo docker exec -i pgvector psql -U openwebui -d openwebui
+        sudo sed -n "s/^PG_PASSWORD=\(.*\)$/ALTER ROLE openwebui PASSWORD '\1';/p" \
+            /mnt/tank/ai/secrets/rag.env |
+            sudo docker exec -i pgvector psql -U openwebui -d openwebui
 
     The output is `ALTER ROLE`.
 
@@ -883,8 +906,9 @@ statement goes to `psql` on standard input.
 
 1. On TrueNAS, set the password of the `litellm` role:
 
-        sudo sed -n "s/^LITELLM_DB_PASSWORD=\(.*\)$/ALTER ROLE litellm PASSWORD '\1';/p" /mnt/tank/ai/secrets/inference.env |
-          sudo docker exec -i litellm-db psql -U litellm -d litellm
+        sudo sed -n "s/^LITELLM_DB_PASSWORD=\(.*\)$/ALTER ROLE litellm PASSWORD '\1';/p" \
+            /mnt/tank/ai/secrets/inference.env |
+            sudo docker exec -i litellm-db psql -U litellm -d litellm
 
     The output is `ALTER ROLE`.
 
@@ -894,7 +918,11 @@ statement goes to `psql` on standard input.
 
 3. Check that LiteLLM reaches its database:
 
-        sudo docker exec litellm python3 -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:4000/health/readiness').read().decode())"
+        sudo docker exec -i litellm python3 - <<'EOF'
+        import urllib.request
+        u = 'http://127.0.0.1:4000/health/readiness'
+        print(urllib.request.urlopen(u).read().decode())
+        EOF
 
     The answer contains `"status":"healthy"` and `"db":"connected"`.
 
@@ -923,7 +951,11 @@ environment, so the key never appears on a command line.
 
 2. Check the result:
 
-        sudo docker exec oikb python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/health').read().decode())"
+        sudo docker exec -i oikb python - <<'EOF'
+        import urllib.request
+        u = 'http://127.0.0.1:8080/health'
+        print(urllib.request.urlopen(u).read().decode())
+        EOF
 
     The source `rag-docs` shows a new last-sync time, its file counts and no error.
 

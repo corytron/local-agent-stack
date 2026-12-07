@@ -464,10 +464,12 @@ rules apply:
 
 A client that does not use the local DNS server, for example a VPN client with DNS servers of its
 own, can use its hosts file instead: `/etc/hosts` on Ubuntu and macOS,
-`C:\Windows\System32\drivers\etc\hosts` on Windows (edit it as administrator). Add this line:
+`C:\Windows\System32\drivers\etc\hosts` on Windows (edit it as administrator). Add these two
+lines:
 
 ```
-192.0.2.10 chat.lab.example.com llm.lab.example.com models.lab.example.com mcp.lab.example.com search.lab.example.com
+192.0.2.10 chat.lab.example.com llm.lab.example.com models.lab.example.com
+192.0.2.10 mcp.lab.example.com search.lab.example.com
 ```
 
 ## Check the lab names in DNS
@@ -517,8 +519,10 @@ system resolver, which shows that the client uses the gateway. `dig` and `Resolv
 4. Check all five names through the system resolver, with the command for the client's system:
 
         for n in chat llm models mcp search; do getent hosts $n.lab.example.com; done
-        for n in chat llm models mcp search; do dscacheutil -q host -a name $n.lab.example.com; done
-        'chat','llm','models','mcp','search' | ForEach-Object { Resolve-DnsName "$_.lab.example.com" -Type A -DnsOnly -NoHostsFile }
+        for n in chat llm models mcp search; do \
+            dscacheutil -q host -a name $n.lab.example.com; done
+        'chat','llm','models','mcp','search' | ForEach-Object {
+            Resolve-DnsName "$_.lab.example.com" -Type A -DnsOnly -NoHostsFile }
 
     The first line is for Ubuntu, the second for macOS and the third for Windows PowerShell. Each
     name shows `192.0.2.10`.
@@ -555,19 +559,22 @@ with secure DNS does; a UniFi gateway cannot redirect these queries.
 
 1. On the workstation, look up a lab name in the public DNS:
 
-        curl -s -H 'accept: application/dns-json' 'https://cloudflare-dns.com/dns-query?name=chat.lab.example.com&type=A'
+        curl -s -G -H 'accept: application/dns-json' https://cloudflare-dns.com/dns-query \
+            -d name=chat.lab.example.com -d type=A
 
     The output contains `"Status":3` (3 is `NXDOMAIN`) and no `"Answer"`.
 
 2. Look up a name that no record should match:
 
-        curl -s -H 'accept: application/dns-json' 'https://cloudflare-dns.com/dns-query?name=nonexistent-check.lab.example.com&type=A'
+        curl -s -G -H 'accept: application/dns-json' https://cloudflare-dns.com/dns-query \
+            -d name=nonexistent-check.lab.example.com -d type=A
 
     The output contains `"Status":3`.
 
 3. Check that no challenge record is left over:
 
-        curl -s -H 'accept: application/dns-json' 'https://cloudflare-dns.com/dns-query?name=_acme-challenge.lab.example.com&type=TXT'
+        curl -s -G -H 'accept: application/dns-json' https://cloudflare-dns.com/dns-query \
+            -d name=_acme-challenge.lab.example.com -d type=TXT
 
     The output contains `"Status":3`. While Caddy obtains or renews a certificate, a TXT record
     can appear here for a few minutes.
@@ -801,14 +808,16 @@ them on the workstation.
 
 2. Check that the token is valid:
 
-        printf 'Authorization: Bearer %s\n' "$CF_TOKEN" | curl -sS -H @- https://api.cloudflare.com/client/v4/user/tokens/verify
+        printf 'Authorization: Bearer %s\n' "$CF_TOKEN" |
+          curl -sS -H @- https://api.cloudflare.com/client/v4/user/tokens/verify
 
     The output contains `"success":true`, `"status":"active"` and the message
     `This API Token is valid and active`.
 
 3. Check that the token can find the zone:
 
-        printf 'Authorization: Bearer %s\n' "$CF_TOKEN" | curl -sS -H @- 'https://api.cloudflare.com/client/v4/zones?name=example.com'
+        printf 'Authorization: Bearer %s\n' "$CF_TOKEN" |
+          curl -sS -H @- 'https://api.cloudflare.com/client/v4/zones?name=example.com'
 
     The output contains `"success":true` and `"name":"example.com"`. If the result list is empty
     (`"result":[]`), the token does not include the zone or lacks **Zone** > **Zone** > **Read**.
@@ -944,7 +953,9 @@ issued, [Switch to the production CA](#switch-to-the-production-ca) changes one 
 
 6. Check the values, without printing the token:
 
-        grep -E '^(LAB_DOMAIN|ACME_EMAIL|DNS_PROVIDER|ACME_CA|ACME_RESOLVERS|EDGE_ALLOWED_CIDRS|EDGE_BIND_IP)=' ~/.config/local-agent-stack/secrets/edge.env
+        grep -E -e '^(LAB_DOMAIN|ACME_EMAIL|DNS_PROVIDER|ACME_CA|ACME_RESOLVERS)=' \
+            -e '^(EDGE_ALLOWED_CIDRS|EDGE_BIND_IP)=' \
+            ~/.config/local-agent-stack/secrets/edge.env
         grep -c 'replace-with' ~/.config/local-agent-stack/secrets/edge.env
 
     The first command shows your values; `ACME_CA` is the staging address. The second prints `0`.
@@ -967,7 +978,8 @@ issued, [Switch to the production CA](#switch-to-the-production-ca) changes one 
 
 10. Check that compose accepts the file together with the release's compose file:
 
-        sudo docker compose --env-file /mnt/tank/ai/secrets/edge.env -f /mnt/tank/ai/stacks/local-agent-stack/stack/edge/compose.yaml config -q
+        sudo docker compose --env-file /mnt/tank/ai/secrets/edge.env \
+            -f /mnt/tank/ai/stacks/local-agent-stack/stack/edge/compose.yaml config -q
 
     The command prints nothing and returns to the prompt. A message such as
     `set ACME_EMAIL in edge.env` names a missing value.
@@ -1067,14 +1079,19 @@ that the app will run.
 
 4. Validate the `Caddyfile` with your values:
 
-        sudo docker run --rm --env-file /mnt/tank/ai/secrets/edge.env -v /mnt/tank/ai/stacks/local-agent-stack/stack/edge/Caddyfile:/etc/caddy/Caddyfile:ro "$IMG" caddy validate --config /etc/caddy/Caddyfile
+        CADDYFILE=/mnt/tank/ai/stacks/local-agent-stack/stack/edge/Caddyfile
+        sudo docker run --rm --env-file /mnt/tank/ai/secrets/edge.env \
+            -v "$CADDYFILE":/etc/caddy/Caddyfile:ro \
+            "$IMG" caddy validate --config /etc/caddy/Caddyfile
 
     The last line of the output is `Valid configuration`.
 
 5. Optional: on the workstation, with the GitHub CLI (`gh`) installed and logged in, verify the
    provenance of the image. Replace `<digest>` with the digest of step 3:
 
-        gh attestation verify oci://ghcr.io/corytron/local-agent-stack-caddy@sha256:<digest> --repo corytron/local-agent-stack
+        gh attestation verify \
+            oci://ghcr.io/corytron/local-agent-stack-caddy@sha256:<digest> \
+            --repo corytron/local-agent-stack
 
     The command reports a successful verification. The attestation was signed by the workflow
     `.github/workflows/caddy-image.yml` of the repository.
@@ -1170,7 +1187,8 @@ takes several minutes.
 
 1. Build the image:
 
-        sudo docker build --pull -t local-agent-stack-caddy:2.11.9-local /mnt/tank/ai/stacks/local-agent-stack/stack/edge
+        sudo docker build --pull -t local-agent-stack-caddy:2.11.9-local \
+            /mnt/tank/ai/stacks/local-agent-stack/stack/edge
 
 2. Check the end of the build output.
 
@@ -1179,7 +1197,8 @@ takes several minutes.
 
 3. List the DNS modules in the new image:
 
-        sudo docker run --rm local-agent-stack-caddy:2.11.9-local caddy list-modules --skip-standard
+        sudo docker run --rm local-agent-stack-caddy:2.11.9-local \
+            caddy list-modules --skip-standard
 
     The output lists `dns.providers.cloudflare`, `dns.providers.desec`,
     `dns.providers.digitalocean`, `dns.providers.duckdns`, `dns.providers.namecheap`,
@@ -1267,7 +1286,8 @@ root, and Caddy might not be able to write to them.
 
 3. Verify the owner:
 
-        sudo stat -c '%n %u:%g' /mnt/tank/ai/appdata/caddy/data /mnt/tank/ai/appdata/caddy/config
+        sudo stat -c '%n %u:%g' /mnt/tank/ai/appdata/caddy/data \
+            /mnt/tank/ai/appdata/caddy/config
 
     Both lines end in `568:568`.
 
@@ -1343,7 +1363,8 @@ the verification.
 
 1. List the containers of the app and their status:
 
-        sudo docker ps --filter label=com.docker.compose.project=ix-ai-edge --format '{{.Names}}  {{.Status}}'
+        sudo docker ps --filter label=com.docker.compose.project=ix-ai-edge \
+            --format '{{.Names}}  {{.Status}}'
 
     About a minute after the start, `caddy` shows `Up ... (healthy)` and `gpu-exporter` shows
     `Up ...` (it has no health check). A status of `Restarting` means that the container fails;
@@ -1358,7 +1379,8 @@ the verification.
 
 3. Check the mounts of Caddy:
 
-        sudo docker inspect caddy --format '{{range .Mounts}}{{println .Destination .Source}}{{end}}'
+        sudo docker inspect caddy \
+            --format '{{range .Mounts}}{{println .Destination .Source}}{{end}}'
 
     The output includes `/data /mnt/tank/ai/appdata/caddy/data`,
     `/config /mnt/tank/ai/appdata/caddy/config` and
@@ -1366,7 +1388,8 @@ the verification.
 
 4. Check that both containers are on `ai-net`:
 
-        sudo docker network inspect ai-net --format '{{range .Containers}}{{println .Name}}{{end}}'
+        sudo docker network inspect ai-net \
+            --format '{{range .Containers}}{{println .Name}}{{end}}'
 
     The output includes `caddy` and `gpu-exporter`, next to the containers of `ai-inference`.
 
@@ -1437,7 +1460,9 @@ resolvers work, and then switch to production.
 
 3. On the workstation, display the certificate that Caddy serves:
 
-        echo | openssl s_client -connect llm.lab.example.com:443 -servername llm.lab.example.com 2>/dev/null | openssl x509 -noout -subject -issuer -enddate -ext subjectAltName
+        echo | openssl s_client -connect llm.lab.example.com:443 \
+            -servername llm.lab.example.com 2>/dev/null |
+          openssl x509 -noout -subject -issuer -enddate -ext subjectAltName
 
     The subject is `CN=*.lab.example.com`, the subject alternative name is
     `DNS:*.lab.example.com`, and the issuer names start with `(STAGING)`, for example
@@ -1446,7 +1471,8 @@ resolvers work, and then switch to production.
 
 4. Check the routing while ignoring the untrusted certificate:
 
-        curl -sS -k -o /dev/null -w '%{http_code}\n' https://llm.lab.example.com/health/liveliness
+        curl -sS -k -o /dev/null -w '%{http_code}\n' \
+            https://llm.lab.example.com/health/liveliness
 
     The output is `200`.
 
@@ -1495,7 +1521,9 @@ staging certificate in
 
 7. On the workstation, display the certificate again:
 
-        echo | openssl s_client -connect llm.lab.example.com:443 -servername llm.lab.example.com 2>/dev/null | openssl x509 -noout -subject -issuer -enddate -ext subjectAltName
+        echo | openssl s_client -connect llm.lab.example.com:443 \
+            -servername llm.lab.example.com 2>/dev/null |
+          openssl x509 -noout -subject -issuer -enddate -ext subjectAltName
 
     The subject is `CN=*.lab.example.com`, and the issuer is `O=Let's Encrypt` with no
     `(STAGING)` in its names.
@@ -1577,7 +1605,8 @@ and Caddy routes the request.
 4. Check that a name that the `Caddyfile` does not list is closed. The command connects to the
    server without a DNS record for the name:
 
-        curl -sS --http1.1 --resolve test.lab.example.com:443:192.0.2.10 https://test.lab.example.com/
+        curl -sS --http1.1 --resolve test.lab.example.com:443:192.0.2.10 \
+            https://test.lab.example.com/
 
     curl reports an error instead of an HTTP status, for example `Empty reply from server`.
 
@@ -1692,7 +1721,9 @@ example `llama-swap`, which has `curl`.
 
 1. Read the main metrics:
 
-        sudo docker exec caddy wget -q -O - http://gpu-exporter:9835/metrics | grep -E '^nvidia_smi_(gpu_info|utilization_gpu_ratio|memory_used_bytes|power_draw_watts|temperature_gpu|nvml_return_code)'
+        sudo docker exec caddy wget -q -O - http://gpu-exporter:9835/metrics |
+          grep -E -e '^nvidia_smi_(gpu_info|utilization_gpu_ratio|memory_used_bytes)' \
+            -e '^nvidia_smi_(power_draw_watts|temperature_gpu|nvml_return_code)'
 
     The output has one line per metric. `nvidia_smi_gpu_info` carries the labels
     `name="NVIDIA GeForce RTX 4080"` and `driver_version="580.173.02"`, and
@@ -1700,7 +1731,8 @@ example `llama-swap`, which has `curl`.
 
 2. Compare the values with the host:
 
-        nvidia-smi --query-gpu=utilization.gpu,memory.used,power.draw,temperature.gpu --format=csv
+        nvidia-smi --query-gpu=utilization.gpu,memory.used,power.draw,temperature.gpu \
+            --format=csv
 
     The values match within the moment between the two commands. `memory.used` is in MiB, while
     the exporter reports bytes.
@@ -1708,7 +1740,8 @@ example `llama-swap`, which has `curl`.
 3. Optional: watch the GPU on the host while a model works, refreshing every five seconds; press
    Ctrl+C to stop:
 
-        nvidia-smi --query-gpu=utilization.gpu,memory.used,power.draw,temperature.gpu --format=csv -l 5
+        nvidia-smi --query-gpu=utilization.gpu,memory.used,power.draw,temperature.gpu \
+            --format=csv -l 5
 
 #### Results
 

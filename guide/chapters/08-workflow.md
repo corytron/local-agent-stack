@@ -157,7 +157,8 @@ that each harness loads them.
 
 7. Confirm that OpenCode loads the file.
 
-        opencode run "Without using any tool, quote the first heading of your project instructions."
+        q="Without using any tool, quote the first heading of your project instructions."
+        opencode run "$q"
 
     The answer quotes the first heading of `AGENTS.md`.
 
@@ -465,7 +466,11 @@ Discussions and the labels.
     to the project, and keep those four. Then create every label in the file, from the root of
     your repository:
 
-        python3 -c 'import json; [print(l["name"], l["color"], l["description"], sep="\t") for l in json.load(open(".github/labels.json"))]' |
+        python3 - <<'EOF' |
+        import json
+        for l in json.load(open(".github/labels.json")):
+            print(l["name"], l["color"], l["description"], sep="\t")
+        EOF
           while IFS=$'\t' read -r name color description; do
             gh label create "$name" --color "$color" --description "$description" --force
           done
@@ -957,7 +962,8 @@ files attached; running the workflow again for the same tag updates that release
 6. Archive the release in Discussions.
 
         gh release view v1.1 --json body --jq .body > build/notes-v1.1.md
-        gh discussion create --category Announcements --title "Release v1.1" --body-file build/notes-v1.1.md
+        gh discussion create --category Announcements --title "Release v1.1" \
+            --body-file build/notes-v1.1.md
 
 7. Close the changelog section in a pull request: create a branch from `main`, move the lines
    under `## Unreleased` in `CHANGELOG.md` under a new heading `## v1.1` placed right below it,
@@ -997,7 +1003,9 @@ illustrative; `tools/smoke.py` does not have that option.
 1. Create the issue and add it to the board. Use a label that exists in `.github/labels.json`.
 
         gh issue create --title "Smoke test for the fast profile" --label enhancement \
-          --body "tools/smoke.py should check local-coder-moe on request and leave local-coder loaded."
+          --body-file - <<'EOF'
+        tools/smoke.py should check local-coder-moe on request and leave local-coder loaded.
+        EOF
         gh project item-add <project-number> --owner <owner> \
           --url https://github.com/<owner>/local-agent-stack/issues/42
 
@@ -1071,7 +1079,8 @@ its first commit, and draft pull request 43 tracks it.
 6. Ask the coordinator to add the changelog line, then run every check, commit and push.
 
         tools/check.sh
-        git add CHANGELOG.md tools/smoke.py tools/tests/test_smoke.py guide/chapters/09-validation.md
+        git add CHANGELOG.md tools/smoke.py tools/tests/test_smoke.py \
+            guide/chapters/09-validation.md
         git commit -m "Smoke test: check the fast profile (#42)"
         git push
 

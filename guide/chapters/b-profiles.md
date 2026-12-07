@@ -284,7 +284,8 @@ server sees four modules at full speed.
 
 1. In **System > Shell** on TrueNAS, record the installed modules.
 
-        sudo dmidecode -t memory | grep -E "^\s+(Size|Locator|Speed|Configured Memory Speed|Part Number):"
+        sudo dmidecode -t memory |
+            grep -E "^\s+(Size|Locator|Speed|Configured Memory Speed|Part Number):"
 
     Two slots show `Size: 32 GB`. Note their locators, part numbers and configured speed, and
     check in the manual that the two locators belong to different channels; two modules on one
@@ -312,7 +313,8 @@ server sees four modules at full speed.
 
 5. Confirm the new layout.
 
-        sudo dmidecode -t memory | grep -E "^\s+(Size|Locator|Speed|Configured Memory Speed|Part Number):"
+        sudo dmidecode -t memory |
+            grep -E "^\s+(Size|Locator|Speed|Configured Memory Speed|Part Number):"
 
     Four slots show `Size: 32 GB` and `Configured Memory Speed: 4800 MT/s`. A lower configured
     speed means the population does not match the manual.
@@ -413,7 +415,11 @@ usage statistics until you turn them off.
 5. Optional: confine shell commands to the workspace. Confirm that `/usr/bin/bwrap` exists, then
    add this key inside `"tools"`:
 
-        "executionSandbox": { "backend": "bwrap", "filesystem": "workspace-write", "network": "open" }
+        "executionSandbox": {
+          "backend": "bwrap",
+          "filesystem": "workspace-write",
+          "network": "open"
+        }
 
     `"network": "closed"` would also block `gh` and `npm` inside tool commands.
 

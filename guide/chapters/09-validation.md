@@ -183,7 +183,8 @@ set -a; . ~/.config/local-agent-stack/client.env; set +a
 
 3. List the model names that your key may use:
 
-        curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") https://llm.$LAB_DOMAIN/v1/models |
+        curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") \
+          https://llm.$LAB_DOMAIN/v1/models |
           python3 -c "import json, sys; \
             print(' '.join(sorted(m['id'] for m in json.load(sys.stdin)['data'])))"
 
@@ -191,7 +192,8 @@ set -a; . ~/.config/local-agent-stack/client.env; set +a
 
 4. Display your key's record:
 
-        curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") https://llm.$LAB_DOMAIN/key/info |
+        curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") \
+          https://llm.$LAB_DOMAIN/key/info |
           python3 -c "import json, sys; i = json.load(sys.stdin)['info']; \
             print(i.get('key_alias'), i.get('status'), i.get('spend'), i.get('models'))"
 
@@ -199,7 +201,8 @@ set -a; . ~/.config/local-agent-stack/client.env; set +a
 
 5. Ask `local-coder`, the agent model with thinking on, a question in the OpenAI format:
 
-        curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") -H 'Content-Type: application/json' \
+        curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") \
+          -H 'Content-Type: application/json' \
           -d '{"model": "local-coder", "max_tokens": 2048, "messages": [{"role": "user",
                "content": "What is 17 * 23? Answer with the number only."}]}' \
           https://llm.$LAB_DOMAIN/v1/chat/completions |
@@ -213,7 +216,8 @@ set -a; . ~/.config/local-agent-stack/client.env; set +a
 
 6. Ask `local-sonnet` the same question in the Anthropic format, as Claude Code does:
 
-        curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") -H 'Content-Type: application/json' \
+        curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") \
+          -H 'Content-Type: application/json' \
           -H 'anthropic-version: 2023-06-01' \
           -d '{"model": "local-sonnet", "max_tokens": 2048, "messages": [{"role": "user",
                "content": "What is 17 * 23? Answer with the number only."}]}' \
@@ -227,7 +231,8 @@ set -a; . ~/.config/local-agent-stack/client.env; set +a
 
 7. Request an embedding:
 
-        curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") -H 'Content-Type: application/json' \
+        curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") \
+          -H 'Content-Type: application/json' \
           -d '{"model": "local-embed", "input": "local agent stack"}' \
           https://llm.$LAB_DOMAIN/v1/embeddings |
           python3 -c "import json, sys; \
@@ -237,7 +242,8 @@ set -a; . ~/.config/local-agent-stack/client.env; set +a
 
 8. Rerank two documents:
 
-        curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") -H 'Content-Type: application/json' \
+        curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") \
+          -H 'Content-Type: application/json' \
           -d '{"model": "local-rerank", "query": "What is pgvector?", "top_n": 2,
                "documents": ["pgvector adds vector search to PostgreSQL.",
                              "Bananas are yellow."]}' \
@@ -306,7 +312,8 @@ answer, embeddings and reranking work, and an invalid key is refused.
 5. Send an MCP `initialize` request to the hub's `fetch` server with the token:
 
         curl -sS https://mcp.$LAB_DOMAIN/servers/fetch/mcp \
-          -H @<(printf 'Authorization: Bearer %s\n' "$MCP_HUB_TOKEN") -H 'Content-Type: application/json' \
+          -H @<(printf 'Authorization: Bearer %s\n' "$MCP_HUB_TOKEN") \
+          -H 'Content-Type: application/json' \
           -H 'Accept: application/json, text/event-stream' \
           -d '{"jsonrpc": "2.0", "id": 1, "method": "initialize",
                "params": {"protocolVersion": "2025-06-18", "capabilities": {},
@@ -369,13 +376,15 @@ returns a structured tool call with valid JSON arguments, not text.
 
 2. Send it:
 
-        curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") -H 'Content-Type: application/json' \
+        curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") \
+          -H 'Content-Type: application/json' \
           -d @/tmp/toolcall-openai.json -o /tmp/toolcall-openai.out \
           https://llm.$LAB_DOMAIN/v1/chat/completions
 
 3. Display the finish reason and the tool calls:
 
-        python3 -c "import json; c = json.load(open('/tmp/toolcall-openai.out'))['choices'][0]; \
+        python3 -c "import json; \
+          c = json.load(open('/tmp/toolcall-openai.out'))['choices'][0]; \
           print(c['finish_reason']); print(c['message'].get('tool_calls'))"
 
     The first line is `tool_calls`. The second line is a list with one call whose function `name`
@@ -387,7 +396,8 @@ returns a structured tool call with valid JSON arguments, not text.
 
         sed 's/"local-coder"/"local-fast"/' /tmp/toolcall-openai.json \
           > /tmp/toolcall-openai-fast.json
-        curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") -H 'Content-Type: application/json' \
+        curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") \
+          -H 'Content-Type: application/json' \
           -d @/tmp/toolcall-openai-fast.json -o /tmp/toolcall-openai.out \
           https://llm.$LAB_DOMAIN/v1/chat/completions
 
@@ -438,7 +448,8 @@ the OpenAI route in every run.
 
 2. Send it:
 
-        curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") -H 'Content-Type: application/json' \
+        curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") \
+          -H 'Content-Type: application/json' \
           -H 'anthropic-version: 2023-06-01' \
           -d @/tmp/toolcall-anthropic.json -o /tmp/toolcall-anthropic.out \
           https://llm.$LAB_DOMAIN/v1/messages
@@ -456,7 +467,8 @@ the OpenAI route in every run.
 
 5. Delete the test files:
 
-        rm -f /tmp/toolcall-openai.json /tmp/toolcall-openai-fast.json /tmp/toolcall-openai.out \
+        rm -f /tmp/toolcall-openai.json /tmp/toolcall-openai-fast.json \
+          /tmp/toolcall-openai.out \
           /tmp/toolcall-anthropic.json /tmp/toolcall-anthropic.out
 
 #### Results
@@ -598,17 +610,27 @@ of `bench.sh` is three), so that one slow run weighs less in each speed.
         sudo install -d /mnt/tank/ai/appdata/benchmarks
         D=/mnt/tank/ai/appdata/benchmarks/$(date +%F)
 
-3. Record the release, the GPU, the driver and the power limit:
+3. Record the release, the GPU, the driver, persistence mode, the power limit and the last line
+   of the GPU Post Init log:
 
         { git describe --tags
-          nvidia-smi --query-gpu=name,driver_version,power.limit --format=csv,noheader
+          nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
+          nvidia-smi --query-gpu=persistence_mode,power.limit,enforced.power.limit \
+              --format=csv,noheader
+          tail -n 1 /var/log/gpu.log
         } | sudo tee "$D-system.txt"
+
+    The third and the last line read `Enabled` and the limit that you chose in
+    [Set persistence mode and the power limit](#set-persistence-mode-and-the-power-limit), for
+    example `Enabled, 280.00 W, 280.00 W` and `Enabled, 280.00 W`. If they do not, the benchmark
+    would not describe the configured system: fix the setting first.
 
 4. Record the fit and speed of `coder` at its production context, with speculative decoding:
 
         sudo bash tools/bench.sh --mode server \
           -m Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf -c 65536 -u 512 \
-          -- -ngl 99 -fa on -ctk q8_0 -ctv q8_0 -ot token_embd.weight=CPU --spec-type draft-mtp |
+          -- -ngl 99 -fa on -ctk q8_0 -ctv q8_0 -ot token_embd.weight=CPU \
+          --spec-type draft-mtp |
           sudo tee "$D-coder-server.md"
 
 5. Record the prompt and generation speed of `coder` at three depths:
@@ -879,7 +901,7 @@ or the llama.cpp image, after [Run the smoke tests](#run-the-smoke-tests) has pa
 
     The output has this shape:
 
-        eval: set smoke, 15 cases, model local-coder (Anthropic route: local-sonnet), config <hash>, coding sandbox audit-hook
+        eval: set smoke, 15 cases, model local-coder (Anthropic route: local-sonnet), ...
         warm-up: local-coder (openai) answered in <s> s
         warm-up: local-sonnet (anthropic) answered in <s> s
         [ 1/15] tools-001    pass       <s> s   <n> tok   <n> tok/s  1 call(s) matched
@@ -894,6 +916,8 @@ or the llama.cpp image, after [Run the smoke tests](#run-the-smoke-tests) has pa
         rag            2     2   100.0%        34-100%      <n>     <s> s
         overall       15    15   100.0%        80-100%      <n>     <s> s
         results: /home/<user>/local-agent-stack/evals/results/<UTC time>-local-coder-smoke.json
+
+    The first line, shortened here, goes on with `config <hash>, coding sandbox audit-hook`.
 
 4. Check that the results file is complete:
 
@@ -938,8 +962,10 @@ on, and `coder` encodes it with its vision projector on the CPU.
 
 1. On TrueNAS, in **System** > **Shell**, check that `coder` loaded its vision projector:
 
-        sudo docker exec llama-swap sh -c 'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
-          curl -fsS -H @- http://127.0.0.1:8080/upstream/coder/props' | grep -o '"vision":[a-z]*'
+        sudo docker exec llama-swap sh -c \
+            'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
+            curl -fsS -H @- http://127.0.0.1:8080/upstream/coder/props' |
+            grep -o '"vision":[a-z]*'
 
     The output is `"vision":true`. The request loads `coder` if it is not loaded. `"vision":false`
     or no output means that `coder` runs without its projector; see
@@ -1085,7 +1111,8 @@ Each model has a baseline that later runs are compared with.
 
 4. To compare two existing results files, run:
 
-        python3 tools/eval.py compare evals/baselines/local-coder-full.json evals/results/<file>.json
+        python3 tools/eval.py compare evals/baselines/local-coder-full.json \
+            evals/results/<file>.json
 
     The output is the comparison of step 2, with the same exit codes.
 
@@ -1177,7 +1204,8 @@ of `evals/rag-docs/` are fictional and are named `eval-*.md`.
    without printing them:
 
         { sed -n 's/^OIKB_KB_ID=/EVAL_KB_ID=/p' ~/.config/local-agent-stack/secrets/rag.env
-          sed -n 's/^KB_READER_TOKEN=/EVAL_KB_KEY=/p' ~/.config/local-agent-stack/secrets/web.env
+          sed -n 's/^KB_READER_TOKEN=/EVAL_KB_KEY=/p' \
+              ~/.config/local-agent-stack/secrets/web.env
         } >> ~/.config/local-agent-stack/client.env
         grep -c '^EVAL_KB_\(ID\|KEY\)=.' ~/.config/local-agent-stack/client.env
 
@@ -1186,7 +1214,8 @@ of `evals/rag-docs/` are fictional and are named `eval-*.md`.
 4. Run the six retrieval cases:
 
         python3 tools/eval.py run --suite full --rag-source openwebui \
-          --case rag-001 --case rag-002 --case rag-003 --case rag-004 --case rag-005 --case rag-006
+          --case rag-001 --case rag-002 --case rag-003 \
+          --case rag-004 --case rag-005 --case rag-006
 
     The summary table has a `rag` row. The results file, under `build/evals/` with a name that ends
     in `-partial.json`, records `"source": "openwebui"` and a `retrieval_hit_rate`: the share of

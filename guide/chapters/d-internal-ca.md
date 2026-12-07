@@ -95,10 +95,12 @@ and a browser that uses only a public secure DNS service cannot resolve it
 1. In your local DNS server, add a **Host (A)** record (on UniFi) or an A record for each host name
    in the table above, pointing to `192.0.2.10`.
 
-    Alternatively, add the following line to `/etc/hosts` on Linux and macOS, and to
-    `C:\Windows\System32\drivers\etc\hosts` on Windows (edit as administrator):
+    Alternatively, add the following lines to `/etc/hosts` on Linux and macOS, and to
+    `C:\Windows\System32\drivers\etc\hosts` on Windows (edit as administrator). A hosts file
+    accepts several lines for the same address:
 
-        192.0.2.10 chat.lab.home.arpa llm.lab.home.arpa models.lab.home.arpa mcp.lab.home.arpa search.lab.home.arpa
+        192.0.2.10 chat.lab.home.arpa llm.lab.home.arpa models.lab.home.arpa
+        192.0.2.10 mcp.lab.home.arpa search.lab.home.arpa
 
 2. If you added the records on the gateway, ask it directly from the workstation:
 
@@ -159,7 +161,8 @@ its **Admin Panel**. `client.env` copies the value from `web.env` when Chapter 7
 
 3. Verify the values on the server:
 
-        sudo grep -E '^(LAB_DOMAIN|ACME_EMAIL|DNS_PROVIDER_TOKEN)=' /mnt/tank/ai/secrets/edge.env
+        sudo grep -E '^(LAB_DOMAIN|ACME_EMAIL|DNS_PROVIDER_TOKEN)=' \
+            /mnt/tank/ai/secrets/edge.env
 
     The output shows the three values from step 1.
 
@@ -192,11 +195,15 @@ file then mounts the copy in place of the release's file.
 
 2. Write the internal CA copy of the `Caddyfile`:
 
-        sudo sed -e '/^\ttls {$/,/^\t}$/c tls internal' -e '/^\tpersist_config off$/a skip_install_trust' /mnt/tank/ai/stacks/local-agent-stack/stack/edge/Caddyfile | sudo tee /mnt/tank/ai/appdata/caddy/Caddyfile.internal-ca > /dev/null
+        sudo sed -e '/^\ttls {$/,/^\t}$/c tls internal' \
+            -e '/^\tpersist_config off$/a skip_install_trust' \
+            /mnt/tank/ai/stacks/local-agent-stack/stack/edge/Caddyfile |
+            sudo tee /mnt/tank/ai/appdata/caddy/Caddyfile.internal-ca > /dev/null
 
 3. Verify the changes:
 
-        sudo grep -nE 'tls internal|skip_install_trust|import dns-' /mnt/tank/ai/appdata/caddy/Caddyfile.internal-ca
+        sudo grep -nE 'tls internal|skip_install_trust|import dns-' \
+            /mnt/tank/ai/appdata/caddy/Caddyfile.internal-ca
 
     The output has exactly two lines, `skip_install_trust` and `tls internal`, and no
     `import dns-` line. If the output differs, the release's `Caddyfile` has changed; compare it
@@ -259,13 +266,16 @@ Compose merges them before it includes the result. TrueNAS validates the YAML wi
 
 6. Verify that Caddy keeps its data on the dataset:
 
-        sudo docker inspect caddy --format '{{range .Mounts}}{{println .Destination .Source}}{{end}}'
+        sudo docker inspect caddy \
+            --format '{{range .Mounts}}{{println .Destination .Source}}{{end}}'
 
     The output includes `/data /mnt/tank/ai/appdata/caddy/data`.
 
 7. From the workstation, display the certificate that Caddy serves:
 
-        echo | openssl s_client -connect 192.0.2.10:443 -servername chat.lab.home.arpa 2>/dev/null | openssl x509 -noout -subject -issuer -ext subjectAltName
+        echo | openssl s_client -connect 192.0.2.10:443 \
+            -servername chat.lab.home.arpa 2>/dev/null |
+            openssl x509 -noout -subject -issuer -ext subjectAltName
 
     The issuer is `CN=Caddy Local Authority - ECC Intermediate` and the subject alternative name
     is `DNS:*.lab.home.arpa`.
@@ -283,7 +293,8 @@ Compose merges them before it includes the result. TrueNAS validates the YAML wi
     hashes, and keeps the override. Check what `deploy.py` plans for the app:
 
         cd ~/local-agent-stack
-        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py --file ~/.config/local-agent-stack/desired.toml plan --app ai-edge
+        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
+            --file ~/.config/local-agent-stack/desired.toml plan --app ai-edge
 
     The output shows `override: /mnt/tank/ai/appdata/caddy/internal-ca.override.yaml` under
     `ai-edge`.
@@ -370,7 +381,8 @@ Ubuntu and the programs that use its system store trust the internal root.
 
 2. Add the certificate to the System keychain as a trusted root:
 
-        sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain caddy-root.crt
+        sudo security add-trusted-cert -d -r trustRoot \
+            -k /Library/Keychains/System.keychain caddy-root.crt
 
     macOS asks for your password, and can ask a second time to authorize the trust setting.
 
@@ -404,7 +416,8 @@ macOS and the programs that use its System keychain trust the internal root.
 
 4. Verify in PowerShell:
 
-        Get-ChildItem Cert:\LocalMachine\Root | Where-Object Subject -like '*Caddy Local Authority*'
+        Get-ChildItem Cert:\LocalMachine\Root |
+            Where-Object Subject -like '*Caddy Local Authority*'
 
     The output lists one certificate.
 
@@ -462,7 +475,8 @@ Test each tool against `https://llm.lab.home.arpa` before you rely on it.
     - With `tools/deploy.py`: remove the `overrides` line from the `[apps.ai-edge]` table of
       `~/.config/local-agent-stack/desired.toml`, then run, from the workstation clone:
 
-            ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py --file ~/.config/local-agent-stack/desired.toml apply --app ai-edge
+            ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
+                --file ~/.config/local-agent-stack/desired.toml apply --app ai-edge
 
     - In the web interface: go to **Apps** > **Installed**, select `ai-edge`, click **Edit**,
       replace **Custom Config** with the four lines of `stack/edge/truenas-app.yaml`, and click

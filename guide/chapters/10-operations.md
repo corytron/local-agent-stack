@@ -95,7 +95,8 @@ variables.
 2. Download the assets into a new directory:
 
         mkdir -p ~/releases/<new-tag>
-        gh release download <new-tag> --repo corytron/local-agent-stack --dir ~/releases/<new-tag>
+        gh release download <new-tag> --repo corytron/local-agent-stack \
+            --dir ~/releases/<new-tag>
 
 3. Verify the checksums:
 
@@ -105,8 +106,10 @@ variables.
 
 4. Verify the provenance of the guide and the bundle:
 
-        gh attestation verify ~/releases/<new-tag>/local-agent-stack-*-deployment-guide.pdf --repo corytron/local-agent-stack
-        gh attestation verify ~/releases/<new-tag>/stack-<new-tag>.tar.gz --repo corytron/local-agent-stack
+        gh attestation verify ~/releases/<new-tag>/local-agent-stack-*-deployment-guide.pdf \
+            --repo corytron/local-agent-stack
+        gh attestation verify ~/releases/<new-tag>/stack-<new-tag>.tar.gz \
+            --repo corytron/local-agent-stack
 
     Each command reports that the verification succeeded.
 
@@ -308,7 +311,8 @@ works on the workstation, skip steps 1 to 4.
 1. Create the directory for Docker's signing key and download the key:
 
         sudo install -m 0755 -d /etc/apt/keyrings
-        sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+        sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
+            -o /etc/apt/keyrings/docker.asc
         sudo chmod a+r /etc/apt/keyrings/docker.asc
 
 2. Add Docker's apt repository:
@@ -342,11 +346,13 @@ works on the workstation, skip steps 1 to 4.
 
 6. Install the client:
 
-        ~/.local/share/local-agent-stack/deploy-venv/bin/pip install 'git+https://github.com/truenas/api_client.git@TS-25.10.8'
+        ~/.local/share/local-agent-stack/deploy-venv/bin/pip install \
+            'git+https://github.com/truenas/api_client.git@TS-25.10.8'
 
 7. Verify the installation:
 
-        ~/.local/share/local-agent-stack/deploy-venv/bin/python -c 'import truenas_api_client; print("ok")'
+        ~/.local/share/local-agent-stack/deploy-venv/bin/python \
+            -c 'import truenas_api_client; print("ok")'
 
     The output is `ok`.
 
@@ -377,11 +383,13 @@ assumes no port; it connects to the address in `uri` as written.
 
 1. Save the certificate that the TrueNAS web interface presents:
 
-        echo | openssl s_client -connect 192.0.2.10:<ui-https-port> 2>/dev/null | openssl x509 > ~/.config/local-agent-stack/truenas-ca.pem
+        echo | openssl s_client -connect 192.0.2.10:<ui-https-port> 2>/dev/null |
+            openssl x509 > ~/.config/local-agent-stack/truenas-ca.pem
 
 2. Display its names and fingerprint:
 
-        openssl x509 -in ~/.config/local-agent-stack/truenas-ca.pem -noout -subject -ext subjectAltName -fingerprint -sha256
+        openssl x509 -in ~/.config/local-agent-stack/truenas-ca.pem -noout \
+            -subject -ext subjectAltName -fingerprint -sha256
 
 3. Open `https://192.0.2.10:<ui-https-port>` in a browser (`https://192.0.2.10:444` in the
    examples), open the certificate viewer from the address bar, and compare the SHA-256
@@ -509,25 +517,28 @@ and their override files, and passes `validate`.
 
 2. Show the state of the server with the read-only key:
 
-        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py --file ~/.config/local-agent-stack/desired.toml status
+        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
+            --file ~/.config/local-agent-stack/desired.toml status
 
     After the installation by hand of Chapters 4 to 6, the output has the following shape:
 
         TrueNAS 25.10.8; desired release v1.0
-        ai-inference: state RUNNING, YAML matches, files not recorded, env not recorded, images match
+        ai-inference: state RUNNING, YAML matches, files not recorded, env not recorded, ...
         ai-rag: state RUNNING, YAML matches, files not recorded, env not recorded, images match
         ai-web: state RUNNING, YAML matches, files not recorded, env not recorded, images match
         ai-edge: state RUNNING, YAML matches, files not recorded, env not recorded, images match
 
-    `not recorded` means that the app's YAML carries no content hashes yet; the next task records
-    them. Once they are recorded, each line reads `files match, env match`. An app that is not
-    installed yet shows `state -, YAML missing, files -, env -, images -`, and a field that cannot
-    be computed on this machine shows `not compared`. With `content_hashes = false`, every app
+    The `ai-inference` line, shortened here, also ends with `images match`. `not recorded` means
+    that the app's YAML carries no content hashes yet; the next task records them. Once they are
+    recorded, each line reads `files match, env match`. An app that is not installed yet shows
+    `state -, YAML missing, files -, env -, images -`, and a field that cannot be computed on this
+    machine shows `not compared`. With `content_hashes = false`, every app
     shows `files -, env -`. Apps of other projects appear as `<name>: unmanaged`.
 
 3. Show the plan:
 
-        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py --file ~/.config/local-agent-stack/desired.toml plan
+        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
+            --file ~/.config/local-agent-stack/desired.toml plan
 
     Each installed app shows `update (RUNNING)` with the reasons that no hashes are recorded, as the
     next task describes, and no other reason. An app with `YAML differs` runs another YAML than the
@@ -576,22 +587,26 @@ show the results below.
 3. On the workstation, show the plan:
 
         cd ~/local-agent-stack
-        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py --file ~/.config/local-agent-stack/desired.toml plan
+        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
+            --file ~/.config/local-agent-stack/desired.toml plan
 
-    Each app shows a line of this shape, followed by a diff that adds the `x-local-agent-stack`
-    block:
+    Each app shows a line of this shape (one line in the output, two here), followed by a diff
+    that adds the `x-local-agent-stack` block:
 
-        ai-inference: update (RUNNING) no hash of the files of stack/inference/ recorded (installed by hand?); no hash of its env file recorded
+        ai-inference: update (RUNNING) no hash of the files of stack/inference/ recorded
+        (installed by hand?); no hash of its env file recorded
 
 4. Run the apply as a dry run:
 
-        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py --file ~/.config/local-agent-stack/desired.toml apply --dry-run
+        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
+            --file ~/.config/local-agent-stack/desired.toml apply --dry-run
 
     After the plan, each app shows `<app>: update (dry run)`. Nothing is changed.
 
 5. Apply:
 
-        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py --file ~/.config/local-agent-stack/desired.toml apply
+        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
+            --file ~/.config/local-agent-stack/desired.toml apply
 
     For each app, in the order `ai-inference`, `ai-rag`, `ai-web`, `ai-edge`, the tool prints
     `<app>: update` and, once the app runs again, `<app>: RUNNING`. It ends with `after apply:` and
@@ -604,7 +619,8 @@ show the results below.
 
 6. Check for drift:
 
-        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py --file ~/.config/local-agent-stack/desired.toml drift
+        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
+            --file ~/.config/local-agent-stack/desired.toml drift
 
     The output ends with `drift: none`.
 
@@ -653,7 +669,8 @@ and `apply` writes the YAML without the block, which recreates the app's contain
 1. Confirm that nothing changed on the server:
 
         cd ~/local-agent-stack
-        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py --file ~/.config/local-agent-stack/desired.toml status
+        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
+            --file ~/.config/local-agent-stack/desired.toml status
 
     Every app shows `state RUNNING, YAML matches, files not recorded, env not recorded, images match`.
     If an app shows another state, read `/var/log/app_lifecycle.log` on TrueNAS.
@@ -675,11 +692,13 @@ and `apply` writes the YAML without the block, which recreates the app's contain
 5. If you copied your desired-state file to TrueNAS for the drift cron job
    ([Check that deploy.py runs on TrueNAS](#check-that-deploypy-runs-on-truenas)), copy it again:
 
-        scp ~/.config/local-agent-stack/desired.toml truenas_admin@192.0.2.10:/mnt/tank/ai/stacks/desired.toml
+        scp ~/.config/local-agent-stack/desired.toml \
+            truenas_admin@192.0.2.10:/mnt/tank/ai/stacks/desired.toml
 
 6. Check for drift:
 
-        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py --file ~/.config/local-agent-stack/desired.toml drift
+        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
+            --file ~/.config/local-agent-stack/desired.toml drift
 
     The second line of the output is the note that content hashes are off. Every app shows
     `none (RUNNING) in step`, and the output ends with `drift: none`. With the Caddy image built on
@@ -688,7 +707,8 @@ and `apply` writes the YAML without the block, which recreates the app's contain
 
 7. Display the status:
 
-        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py --file ~/.config/local-agent-stack/desired.toml status
+        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
+            --file ~/.config/local-agent-stack/desired.toml status
 
     Every app shows `state RUNNING, YAML matches, files -, env -, images match`.
 
@@ -751,11 +771,13 @@ its YAML and its running containers, as in the first attempt, and you switch the
 
 4. If you copied your desired-state file to TrueNAS for the drift cron job, copy it again:
 
-        scp ~/.config/local-agent-stack/desired.toml truenas_admin@192.0.2.10:/mnt/tank/ai/stacks/desired.toml
+        scp ~/.config/local-agent-stack/desired.toml \
+            truenas_admin@192.0.2.10:/mnt/tank/ai/stacks/desired.toml
 
 5. Display the status:
 
-        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py --file ~/.config/local-agent-stack/desired.toml status
+        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
+            --file ~/.config/local-agent-stack/desired.toml status
 
     Every app shows `files match, env match`.
 
@@ -797,8 +819,10 @@ new tag.
    [Create the dump directory and the first dumps](#create-the-dump-directory-and-the-first-dumps)):
 
         sudo -v
-        sudo docker exec litellm-db pg_dump -U litellm -d litellm -Fc | sudo tee /mnt/tank/ai/appdata/pg-dumps/litellm-db.dump > /dev/null
-        sudo docker exec pgvector pg_dump -U openwebui -d openwebui -Fc | sudo tee /mnt/tank/ai/appdata/pg-dumps/pgvector.dump > /dev/null
+        sudo docker exec litellm-db pg_dump -U litellm -d litellm -Fc |
+            sudo tee /mnt/tank/ai/appdata/pg-dumps/litellm-db.dump > /dev/null
+        sudo docker exec pgvector pg_dump -U openwebui -d openwebui -Fc |
+            sudo tee /mnt/tank/ai/appdata/pg-dumps/pgvector.dump > /dev/null
 
 4. Take a manual snapshot of the service data and the secrets:
 
@@ -866,7 +890,8 @@ You can return to the current state with
    [Scheduled drift checks on TrueNAS](#scheduled-drift-checks-on-truenas), copy the file to the
    server as well:
 
-        scp ~/.config/local-agent-stack/desired.toml truenas_admin@192.0.2.10:/mnt/tank/ai/stacks/desired.toml
+        scp ~/.config/local-agent-stack/desired.toml \
+            truenas_admin@192.0.2.10:/mnt/tank/ai/stacks/desired.toml
 
 8. If an app runs with an override, refresh its copy so that it follows the new release: repeat
    [Create the internal CA Caddyfile](#create-the-internal-ca-caddyfile) for the internal CA of
@@ -912,7 +937,11 @@ the server's file.
    generated values are 48 letters and digits; keys that LiteLLM or llama-swap check start with
    `sk-`:
 
-        python3 -c 'import secrets, string; a = string.ascii_letters + string.digits; print("".join(secrets.choice(a) for _ in range(48)))'
+        python3 - <<'EOF'
+        import secrets, string
+        a = string.ascii_letters + string.digits
+        print("".join(secrets.choice(a) for _ in range(48)))
+        EOF
 
     For a variable that you provide, use the value the release notes or the example file describe.
 
@@ -967,7 +996,8 @@ not change `models.tsv`.
 
 1. In **System** > **Shell** on TrueNAS, list the lines that the release adds to the model list:
 
-        git -C /mnt/tank/ai/stacks/local-agent-stack diff <old-tag> <new-tag> -- stack/inference/models.tsv
+        git -C /mnt/tank/ai/stacks/local-agent-stack diff <old-tag> <new-tag> \
+            -- stack/inference/models.tsv
 
     Each line that starts with `+` and an id, such as `+coder-mmproj`, names a file to download. An
     empty output means that the release needs no new model file; skip the rest of this task.
@@ -1001,7 +1031,8 @@ not change `models.tsv`.
 
 7. Check every model file against the release's checksums:
 
-        cd /mnt/tank/ai/models/gguf && sha256sum -c /mnt/tank/ai/stacks/local-agent-stack/stack/inference/models.sha256
+        cd /mnt/tank/ai/models/gguf &&
+            sha256sum -c /mnt/tank/ai/stacks/local-agent-stack/stack/inference/models.sha256
         cd
 
     Every line ends with `: OK`; for release 1.2 there are six lines. Reading about 37 GB takes a few
@@ -1055,7 +1086,8 @@ every other app that the release or your environment files changed.
 2. On the workstation, change to the clone and show the plan:
 
         cd ~/local-agent-stack
-        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py --file ~/.config/local-agent-stack/desired.toml plan
+        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
+            --file ~/.config/local-agent-stack/desired.toml plan
 
     Apps whose release files changed show
     `update (RUNNING) the files of stack/<stack>/ in <new-tag> differ from the last apply`, and apps
@@ -1066,13 +1098,15 @@ every other app that the release or your environment files changed.
 
 3. Run the apply as a dry run:
 
-        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py --file ~/.config/local-agent-stack/desired.toml apply --dry-run
+        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
+            --file ~/.config/local-agent-stack/desired.toml apply --dry-run
 
     After the plan, each app to change shows `<app>: <action> (dry run)`. Nothing is changed.
 
 4. Apply the release:
 
-        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py --file ~/.config/local-agent-stack/desired.toml apply
+        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
+            --file ~/.config/local-agent-stack/desired.toml apply
 
     For each app it changes, the tool prints the action and then `RUNNING`. It ends with
     `after apply:` and a new plan, in which every app shows `none`. The exit code is `0`.
@@ -1126,7 +1160,8 @@ of its environment file.
 3. Compare your SSH tool policy with the release's example, and carry any new setting over by
    hand; the installer never replaces your copy:
 
-        diff ~/.config/ssh-mcp/config.toml ~/local-agent-stack/clients/ssh-mcp/config.example.toml
+        diff ~/.config/ssh-mcp/config.toml \
+            ~/local-agent-stack/clients/ssh-mcp/config.example.toml
 
     On macOS, the policy is `~/Library/Application Support/ssh-mcp/config.toml`.
 
@@ -1146,7 +1181,8 @@ policy carries the release's new settings.
 1. Check the state of the server:
 
         cd ~/local-agent-stack
-        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py --file ~/.config/local-agent-stack/desired.toml drift
+        ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
+            --file ~/.config/local-agent-stack/desired.toml drift
 
     The output ends with `drift: none`, and the exit code (`echo $?`) is `0`. With the Caddy
     image built on the server, add `--app ai-inference --app ai-rag --app ai-web` after `drift`.
@@ -1278,11 +1314,13 @@ check it.
 
 3. If you have not copied your desired-state file to the server yet, copy it from the workstation:
 
-        scp ~/.config/local-agent-stack/desired.toml truenas_admin@192.0.2.10:/mnt/tank/ai/stacks/desired.toml
+        scp ~/.config/local-agent-stack/desired.toml \
+            truenas_admin@192.0.2.10:/mnt/tank/ai/stacks/desired.toml
 
 4. Run the status command once by hand:
 
-        sudo python3 /mnt/tank/ai/stacks/local-agent-stack/tools/deploy.py --local --file /mnt/tank/ai/stacks/desired.toml status
+        sudo python3 /mnt/tank/ai/stacks/local-agent-stack/tools/deploy.py --local \
+            --file /mnt/tank/ai/stacks/desired.toml status
 
     The output has the same shape as on the workstation. If the files and images show
     `not compared`, git did not read the clone; the cron job in the next task passes git a setting
@@ -1306,30 +1344,59 @@ the command passes that setting to git in its environment. Without it, `deploy.p
 files and images as not compared and checks only the YAML, the environment files and the app
 states.
 
+The job's command is longer than one printed line, and TrueNAS removes every line break from a
+cron job's command when it writes the job, so a command copied from a page into the **Command**
+field can arrive damaged. Create the job from the shell through the TrueNAS API instead: the
+script below builds the command from short pieces that copy exactly at any line break, creates
+the job, or updates it when a job with the description `deploy.py drift` already exists, so
+running it again repairs a job that was entered by hand.
+
 #### Steps
 
-1. Go to **System** > **Advanced Settings**.
+1. Open **System** > **Shell** on TrueNAS.
 
-2. On the **Cron Jobs** card, click **Add**.
+2. Create or update the job. Paste all of the lines at once:
 
-3. Enter **Description** `deploy.py drift`.
+        sudo python3 - <<'EOF'
+        import json, subprocess
+        cmd = ("out=$(env GIT_CONFIG_COUNT=1"
+               " GIT_CONFIG_KEY_0=safe.directory"
+               " GIT_CONFIG_VALUE_0=/mnt/tank/ai/stacks/local-agent-stack"
+               " python3 /mnt/tank/ai/stacks/local-agent-stack/tools/deploy.py"
+               " --local --file /mnt/tank/ai/stacks/desired.toml drift 2>&1)"
+               ' || echo "$out" >&2')
+        job = {"description": "deploy.py drift", "command": cmd, "user": "root",
+               "schedule": {"minute": "0", "hour": "6", "dom": "*", "month": "*",
+                            "dow": "*"},
+               "stdout": True, "stderr": False, "enabled": True}
+        def call(*args):
+            out = subprocess.run(["midclt", "call", *args], check=True,
+                                 capture_output=True, text=True).stdout
+            return json.loads(out)
+        find = json.dumps([["description", "=", job["description"]]])
+        old = call("cronjob.query", find)
+        if old:
+            call("cronjob.update", str(old[0]["id"]), json.dumps(job))
+        else:
+            call("cronjob.create", json.dumps(job))
+        new = call("cronjob.query", find)
+        print(len(new), new[0]["user"], new[0]["schedule"]["hour"], new[0]["command"] == cmd)
+        EOF
 
-4. Enter the following **Command** on one line:
+    The output is `1 root 6 True`: one job of that description, run as `root` at hour 6, whose
+    stored command is exactly the command of the script. In the API, `stdout` `True` is
+    **Hide Standard Output** selected and `stderr` `False` is **Hide Standard Error** cleared.
 
-        out=$(env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/mnt/tank/ai/stacks/local-agent-stack python3 /mnt/tank/ai/stacks/local-agent-stack/tools/deploy.py --local --file /mnt/tank/ai/stacks/desired.toml drift 2>&1) || echo "$out" >&2
+3. Go to **System** > **Advanced Settings** and check that the **Cron Jobs** card lists
+   `deploy.py drift`, enabled.
 
-5. Set **Run As User** to `root`.
+4. To test the command without waiting for 06:00, open a root shell with `sudo -i`, paste the
+   following command, and leave the root shell with `exit`:
 
-6. In **Schedule**, select **Custom**, set **Minutes** to `0` and **Hours** to `6`, and click
-   **Done**.
-
-7. Keep **Hide Standard Output** selected, clear **Hide Standard Error**, and keep **Enabled**
-   selected.
-
-8. Click **Save**.
-
-9. To test the command without waiting for 06:00, open a root shell with `sudo -i` in **System** >
-   **Shell**, paste the command, and leave the root shell with `exit`.
+        out=$(env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
+            GIT_CONFIG_VALUE_0=/mnt/tank/ai/stacks/local-agent-stack \
+            python3 /mnt/tank/ai/stacks/local-agent-stack/tools/deploy.py \
+            --local --file /mnt/tank/ai/stacks/desired.toml drift 2>&1) || echo "$out" >&2
 
     The command prints nothing when the server matches the desired state.
 
@@ -1418,7 +1485,8 @@ inspection works for any image.
 
 3. Display its CUDA requirement:
 
-        sudo docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' <image>:<tag>@sha256:<digest> | grep NVIDIA_REQUIRE_CUDA
+        sudo docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' \
+            <image>:<tag>@sha256:<digest> | grep NVIDIA_REQUIRE_CUDA
 
     The value starts with `cuda>=`. The version after it must be 13.0 or lower; the current image
     shows `NVIDIA_REQUIRE_CUDA=cuda>=12.8`. Images that print nothing are not built on CUDA.
@@ -1590,7 +1658,9 @@ Once the file's line is in `stack/inference/models.tsv` of the clone, the `dl` f
    tested (or `main` for the newest), and `<file>` with the file name. `-C -` continues a partial
    file if you run the command again:
 
-        sudo docker run --rm -e NVIDIA_VISIBLE_DEVICES=void --entrypoint curl -v /mnt/tank/ai/models/gguf:/gguf "$IMG" -fL --retry 5 -C - -o /gguf/<file>.part https://huggingface.co/<repo>/resolve/<revision>/<file>
+        sudo docker run --rm -e NVIDIA_VISIBLE_DEVICES=void --entrypoint curl \
+            -v /mnt/tank/ai/models/gguf:/gguf "$IMG" -fL --retry 5 -C - -o /gguf/<file>.part \
+            https://huggingface.co/<repo>/resolve/<revision>/<file>
 
     `curl` shows its progress and ends without an error message.
 
@@ -1652,7 +1722,8 @@ Table: Further options of bench.sh
 
 2. Measure whether the model fits and how fast it serves, with the flags you plan to use after `--`:
 
-        sudo tools/bench.sh --mode server -m <file> -c 32768,65536 -u 512,1024 -- -ngl 99 -fa on -ctk q8_0 -ctv q8_0
+        sudo tools/bench.sh --mode server -m <file> -c 32768,65536 -u 512,1024 \
+            -- -ngl 99 -fa on -ctk q8_0 -ctv q8_0
 
     The script prints a Markdown table with the columns `context (-c)`, `-ub`, `starts`,
     `GPU MiB used / total`, `prompt t/s`, `generation t/s` and `draft accepted`. A row with
@@ -1776,7 +1847,8 @@ session, run against the branch deployed on the server. It is the regression che
    `ai-inference`. Replace `<owner>` with the GitHub account that holds the branch (your fork, or
    `corytron`):
 
-        git -C /mnt/tank/ai/stacks/local-agent-stack fetch https://github.com/<owner>/local-agent-stack.git <branch>
+        git -C /mnt/tank/ai/stacks/local-agent-stack fetch \
+            https://github.com/<owner>/local-agent-stack.git <branch>
         git -C /mnt/tank/ai/stacks/local-agent-stack checkout --detach FETCH_HEAD
         sudo midclt call -j app.redeploy ai-inference
 
@@ -1813,7 +1885,8 @@ session, run against the branch deployed on the server. It is the regression che
 5. Run a real agent task with tool calls for about 30 minutes, then search the `llama-swap` log for
    full prompt re-processing:
 
-        sudo docker logs --since 30m llama-swap 2>&1 | grep -c 'Forcing full prompt re-processing'
+        sudo docker logs --since 30m llama-swap 2>&1 |
+            grep -c 'Forcing full prompt re-processing'
 
     A count that grows with every turn means that the model or the harness rewrites the history.
     Also watch the session for tool calls written into the reasoning text instead of being executed,
@@ -1936,7 +2009,8 @@ answers end to end.
 
 2. Watch utilization, memory, power and temperature every five seconds:
 
-        nvidia-smi --query-gpu=utilization.gpu,memory.used,power.draw,temperature.gpu --format=csv -l 5
+        nvidia-smi --query-gpu=utilization.gpu,memory.used,power.draw,temperature.gpu \
+            --format=csv -l 5
 
     Press **Ctrl+C** to stop.
 
@@ -1944,12 +2018,18 @@ answers end to end.
 
         nvidia-smi dmon
 
-4. Check persistence mode and the power limit after a restart:
+4. After a restart of the server, check what the `GPU persistence mode` Post Init task did at
+   boot, and the settings now in effect:
 
-        nvidia-smi -q | grep -i 'persistence mode'
-        nvidia-smi --query-gpu=power.limit,power.default_limit --format=csv
+        cat /var/log/gpu.log
+        nvidia-smi --query-gpu=persistence_mode,power.limit,enforced.power.limit --format=csv
 
-    Persistence mode reads `Enabled`, and `power.limit` is the limit you set in Chapter 3.
+    The first line of the log is the date and time of the last boot, and its last line reads
+    `Enabled, W.00 W` with your limit `W`, for example `Enabled, 280.00 W`. Persistence mode reads `Enabled`, and `enforced.power.limit` is the limit you chose in
+    [Set persistence mode and the power limit](#set-persistence-mode-and-the-power-limit). A
+    running GPU app keeps the GPU initialized and can hide a missing persistence mode, so the log
+    is the record of the boot. If the file is missing or its last line differs, check the task
+    as in [Add the GPU Post Init command](#add-the-gpu-post-init-command).
 
 #### Results
 
@@ -1962,7 +2042,8 @@ The `gpu-exporter` container serves Prometheus metrics for the GPU on port 9835 
 It has no shell and no HTTP client, so read it from another container on `ai-net`:
 
 ```
-sudo docker exec open-webui curl -s http://gpu-exporter:9835/metrics | grep -m3 nvidia_smi_
+sudo docker exec open-webui curl -s http://gpu-exporter:9835/metrics |
+    grep -m3 nvidia_smi_
 ```
 
 The output shows metric lines that start with `nvidia_smi_`. A Prometheus server that scrapes this
@@ -1976,8 +2057,9 @@ address must join `ai-net`; the stack does not include one.
    environment, and its built-in `printf` passes it to `curl` on standard input, so the key never
    appears in a command line or the process list:
 
-        sudo docker exec llama-swap sh -c 'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
-          curl -fsS -H @- http://127.0.0.1:8080/running'
+        sudo docker exec llama-swap sh -c \
+            'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
+            curl -fsS -H @- http://127.0.0.1:8080/running'
 
     The output lists `coder`, `embed` and `rerank` with the state `ready`, or `coder-moe` instead of
     `coder` while a client uses the fast profile.
@@ -1992,16 +2074,21 @@ address must join `ai-net`; the stack does not include one.
 
 3. Read the Prometheus metrics of the `coder` process:
 
-        sudo docker exec llama-swap sh -c 'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
-          curl -fsS -H @- http://127.0.0.1:8080/upstream/coder/metrics' | grep -m10 '^llamacpp:'
+        sudo docker exec llama-swap sh -c \
+            'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
+            curl -fsS -H @- http://127.0.0.1:8080/upstream/coder/metrics' |
+            grep -m10 '^llamacpp:'
 
     The lines include the requests in progress and the token counters of `llama-server`.
 
 4. Check that `coder` reads images, and read its vision projector's lines in the log:
 
-        sudo docker exec llama-swap sh -c 'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
-          curl -fsS -H @- http://127.0.0.1:8080/upstream/coder/props' | grep -o '"vision":[a-z]*'
-        sudo docker logs llama-swap 2>&1 | grep -E 'loaded multimodal model|compute buffer size' | tail -n 4
+        sudo docker exec llama-swap sh -c \
+            'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
+            curl -fsS -H @- http://127.0.0.1:8080/upstream/coder/props' |
+            grep -o '"vision":[a-z]*'
+        sudo docker logs llama-swap 2>&1 |
+            grep -E 'loaded multimodal model|compute buffer size' | tail -n 4
 
     The first command prints `"vision":true`; it loads `coder` if another model is loaded. The
     second shows `loaded multimodal model, '/models/gguf/mmproj-Qwen3.8-27B-Q8_0.gguf'` and the
@@ -2029,7 +2116,11 @@ so a key's spend is its GPU time: a budget of 50 allows 500,000 GPU-seconds.
 Check the readiness of the gateway and its database:
 
 ```
-sudo docker exec litellm python3 -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:4000/health/readiness').read().decode())"
+sudo docker exec -i litellm python3 - <<'EOF'
+import urllib.request
+url = "http://127.0.0.1:4000/health/readiness"
+print(urllib.request.urlopen(url).read().decode())
+EOF
 ```
 
 The answer contains `"status":"healthy"` and `"db":"connected"`.
@@ -2040,7 +2131,8 @@ input, so it never appears in a command line or the process list:
 ```
 K=$(sudo sed -n 's/^LITELLM_MASTER_KEY=//p' /mnt/tank/ai/secrets/inference.env)
 printf 'Authorization: Bearer %s\n' "$K" |
-  sudo docker exec -i llama-swap curl -sS -H @- http://litellm:4000/metrics | grep -m10 -i '^litellm'
+  sudo docker exec -i llama-swap curl -sS -H @- http://litellm:4000/metrics |
+  grep -m10 -i '^litellm'
 unset K
 ```
 
@@ -2058,7 +2150,11 @@ unset K
 - **Documents.** **Workspace** > **Knowledge** shows the files of each knowledge base.
 - **Sync.** `oikb` reports each source with its last sync, the file counts and the last error:
 
-        sudo docker exec oikb python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/health').read().decode())"
+        sudo docker exec -i oikb python - <<'EOF'
+        import urllib.request
+        url = "http://127.0.0.1:8080/health"
+        print(urllib.request.urlopen(url).read().decode())
+        EOF
 
     `oikb` syncs every 15 minutes and uploads only added or changed files.
 
@@ -2144,7 +2240,7 @@ Table: State across a TrueNAS update
 |---|---|---|
 | Datasets, models, service data, secrets, the clone | Yes | The pool |
 | Container images, app definitions, the `ai-net` network | Yes (the network is expected to; check it) | The hidden `ix-apps` dataset on the pool |
-| **Install NVIDIA Drivers**, the ARC tunable, the Post Init command, cron jobs, shares, users, API keys, data protection tasks | Yes (expected for the tunable and the Post Init command; check them) | The configuration database, which updates migrate |
+| **Install NVIDIA Drivers**, the ARC tunable, the `GPU persistence mode` Post Init task, cron jobs, shares, users, API keys, data protection tasks | Yes (expected for the tunable and the Post Init task; check them) | The configuration database, which updates migrate |
 | Packages installed with `apt`, edits under `/etc` or `/usr`, a replaced `nvidia.raw`, hand-written systemd units or iptables rules | No | The read-only operating system image |
 
 The NVIDIA driver and the Docker version come with the release. A new driver branch can change the
@@ -2212,11 +2308,22 @@ The server runs the new version, and `deploy.py` accepts it.
 
     The output is the value you set in Chapter 3, for example `12884901888`.
 
-4. Check persistence mode:
+4. Check that the `GPU persistence mode` Post Init task ran at the restart, and the settings in
+   effect:
 
-        nvidia-smi -q | grep -i 'persistence mode'
+        sudo midclt call initshutdownscript.query | grep -o 'GPU persistence mode'
+        cat /var/log/gpu.log
+        nvidia-smi --query-gpu=persistence_mode,power.limit,enforced.power.limit --format=csv
 
-    The line reads `Enabled`.
+    The first command prints `GPU persistence mode` once. The first line of the log is the date
+    and time of the boot after the update, and its last line reads `Enabled, W.00 W` with your
+    limit `W`, for example `Enabled, 280.00 W`; persistence mode reads `Enabled`, and
+    `enforced.power.limit` is your limit. The apps start by themselves after the update, and a
+    running GPU app hides a missing persistence mode, so the log is what shows that the task
+    worked at boot. If the task is
+    missing, or the log is missing or differs, run the command of
+    [Add the GPU Post Init command](#add-the-gpu-post-init-command) again: it creates the task or
+    repairs the stored command. Then restart once more and repeat this step.
 
 5. Check the shared network:
 
