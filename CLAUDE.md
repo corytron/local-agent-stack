@@ -46,28 +46,14 @@ the Apache License 2.0 since 2026-11-15** (`LICENSE`, `NOTICE`).
   TrueNAS, `192.0.2.20` workstation, domain `lab.example.com`, pool `tank`, keys `sk-local-...`.
   The workstation's name `c4dev` is fine. `.env` files are gitignored; `stack/*.env.example`
   documents them. Never copy passages of login-walled or restrictively licensed docs.
-- **Code scanning after every merge:** read the open code-scanning and secret-scanning alerts
-  (`gh api "repos/corytron/local-agent-stack/code-scanning/alerts?state=open"`); an issue and a
-  PR per real finding, dismiss false positives with a reason.
-- **GitHub Discussions is the archive of every report:** each research note, agent hand-back,
-  review and release is posted there as it arrives, with private data replaced by placeholders.
+- **Code scanning:** act on open alerts when a `security` issue exists; issue and PR per real
+  finding, dismiss false positives with a reason.
+- **Discussions:** releases only. Reports and reviews go in their issue or PR.
 
 ## Working with agents
 
-**Parallel by default.** Split every piece of work into parts that touch disjoint files and run
-them as background agents at once. Serial only when the work cannot be split. Before starting,
-say in one line how it is split and which agent owns which files.
-
-- **Coordinator first.** Write the shared contract into `docs/`, then spawn every agent in one go.
-- **One writer per file.** Each brief names the exact files the agent may create or edit and says
-  others are editing the rest of the checkout. No agent runs `git`; the coordinator integrates,
-  runs `tools/check.sh` and the build, and commits.
-- **Briefs are self-contained:** doc paths to read, conventions, hardware facts, what done looks
-  like and the verification commands.
-- **Research agents are read-only** and write one file under `docs/research/`.
-- Typical split: research notes / `stack/` compose and configs / tools and CI / guide chapters
-  (one agent per group of chapters). Integration into `guide/guide.yaml`, `tools/check.sh`,
-  CI workflows and this file stays with the coordinator.
+Follow the cost rules in `~/.claude/CLAUDE.md`: inline by default, agents only for large
+disjoint work, one writer per file, contract in `docs/` first when several agents share it.
 
 ## Hardware and environment
 
