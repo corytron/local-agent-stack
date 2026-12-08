@@ -47,7 +47,7 @@ exactly at any line break (for example a Python here-document whose string is co
 short literals, one per line), or point the field at a script file. The guide may still show
 the resulting value as a `text` block for checking, marked as not for copying.
 
-R4. **Listings of files** (`{{ include }}` blocks, and blocks a chapter marks as a listing) may
+R4. **Listings of files** (`{{ include }}` blocks) may
 wrap, but only at spaces: the renderer keeps every run of non-space characters together, so a
 break can never fall inside a token, and indents the continuation of a wrapped line (a hanging
 indent) so a reader can tell a wrapped line from a new one. A single token longer than the line
@@ -79,10 +79,11 @@ from **System** > **Shell**, not by typing into the Init/Shutdown card:
   is the card's own `power.default_limit`, so "no cap" is the same command):
 
   ```text
-  i=0;until timeout 10 nvidia-smi -L >/dev/null 2>&1||[ $i -ge 60 ];do i=$((i+1));sleep 2;done;{ date;timeout 30 nvidia-smi -pm 1;timeout 30 nvidia-smi -pl W;nvidia-smi --query-gpu=persistence_mode,enforced.power.limit --format=csv,noheader;} 2>&1|tee /var/log/gpu.log|grep "Enabled, W"
+  i=0;until timeout 10 nvidia-smi -L||[ $i -ge 60 ];do i=$((i+1));sleep 2;done;{ date;timeout 30 nvidia-smi -pm 1;timeout 30 nvidia-smi -pl W;timeout 30 nvidia-smi --query-gpu=persistence_mode,enforced.power.limit --format=csv,noheader;} 2>&1|tee /var/log/gpu.log|grep "Enabled, W.00 W"
   ```
 
-  It waits up to two minutes for the driver, bounds every `nvidia-smi` call, writes what
+  It tries the driver up to 60 times, two seconds apart, each try bounded at 10 seconds (the
+  wait loop needs no output redirect: TrueNAS discards it), bounds every `nvidia-smi` call, writes what
   happened to `/var/log/gpu.log` (a failed log write does not stop the settings), and exits
   non-zero unless the card ends at persistence `Enabled` and the requested enforced limit, so
   TrueNAS's own failure log records a failure.
@@ -106,6 +107,93 @@ Every other place that refers to the command follows: troubleshooting rows in ch
 problem), the update and restart checks of chapter 10, the uninstall step of chapter 12 (delete
 the task, by the UI or by `midclt call initshutdownscript.delete <id>`), and the validation
 record of chapter 9. The 1.2 power value in examples stays 280 W; the stored command shows `W`.
+
+## Round 2 (review findings of round 1)
+
+R7. **Code a reader copies never depends on leading indentation.** PDF viewers often drop
+leading spaces on copy (Chromium's PDF positions indentation instead of printing space glyphs;
+`pdftotext -raw` shows the loss). So no indented Python block statements (`if:`, `for:`, `def:`,
+`with:`, `try:`) in here-documents or `python3 -c`: write flat Python (comprehensions,
+conditional expressions, `assert`, `or` fallbacks; a parenthesised expression may continue over
+lines because its indentation does not matter). A block whose meaning depends on indentation
+(YAML, Python, a Caddyfile) is a listing of a repository file: name the file and its path in the
+release, and say to copy it from there, not from the PDF. The build fails on a line ending in
+`:` inside a Python here-document or `python3 -c` of a chapter-written block.
+
+R8. **Inline code never breaks inside a token either.** The same defect hit inline code in prose
+and tables (`llama-` / `swap/config.yaml`, `tools/setup-` / `checks.sh`). Inline code tokens do
+not break; a token too long for its place is a writing problem (move a copyable command into a
+code block; a path in a narrow table cell goes in the text below the table). The PDF check
+covers inline code tokens that contain a hyphen or slash. A command the reader is meant to run
+is always a code block, never inline code.
+
+R9. A block shown only for checking is fenced as ```` ```check ```` and the renderer prints it
+with a visible "For checking, not for copying" label. The contract's "blocks a chapter marks as
+a listing" is dropped: only includes are listings.
+
+R10. Breaks inside quoted strings (R2) are fixed, not tolerated: a `\` continuation inside
+double quotes or a newline inside a single-quoted JSON body is rewritten (a here-document, a
+variable built on lines before).
+
+R11. Shortened output samples say they are shortened (as chapter 3 does: "the end of the line is
+shortened here"). Prompts the reader types keep their wording; a long prompt may break over
+lines of a `text` block.
+
+Post Init script, round 2:
+- Which task it updates: the task whose description is exactly `GPU persistence mode`; else
+  POSTINIT COMMAND tasks whose command contains `nvidia` (a 1.2-guide task, possibly damaged,
+  e.g. `nvidia- smi`); with several matches, update the first by id and list the others for the
+  reader to delete; never touch a task of another `when` or type. Chapter 12 uses the same rule.
+- W is checked against the card's `power.min_limit` and `power.max_limit` (read with
+  `nvidia-smi`) before anything is written.
+- The stored command is the one above (timeout on the final query; `grep "Enabled, W.00 W"`
+  so a failed `-pl` cannot match a prefix; 288 characters for W=280, under the 300 of the
+  database column).
+- The guide does not promise that any line damage is harmless: it says the block either works
+  or fails with a Python or shell error before writing anything, and what to do then.
+- Reading the stored value: print the `command` field with a flat Python one-liner (not the
+  escaped JSON).
+- Every read of `/var/log/gpu.log` uses `sudo`.
+- Chapter 11's log row: describe what the log really shows when the driver never answers (the
+  error lines of the three calls) and when a call hangs (nothing after the date).
+
+## Round 3 (review findings of round 2)
+
+Post Init script, round 3 (replaces the selection rule of round 2):
+- **Exact task:** any task whose description is exactly `GPU persistence mode`, whatever its
+  When or Type, is ours: the block updates it with all the fields (type, when, enabled, timeout,
+  comment, command), which also repairs a wrong When or Type. Several exact tasks: update the
+  lowest id, and print the others (id, When, Type, command) for the reader to delete.
+- **Legacy task (a 1.2-guide task under another description):** a POSTINIT COMMAND task whose
+  command, with all spaces removed, contains `nvidia-smi-pm1` or `nvidia-smi-pl` (this catches
+  `nvidia- smi - pm 1`). Nothing else counts: a reader's own `modprobe nvidia_uvm` or
+  `nvidia-smi -c ...` task is never ours. With no exact task, the block updates the lowest-id
+  legacy task, printing its old description and command first. With an exact task, legacy
+  tasks are printed for the reader to delete, never left unmentioned.
+- **W:** ASCII digits only (`re.fullmatch("[0-9]+", w)`), normalised with `str(int(w))`,
+  inside the card's limits read as numbers; the message prints the limits as the card reports
+  them; an unreadable limit gives the guide's message, not a traceback.
+- **Self-check before any write:** the block compares a SHA-256 of the built command (with the
+  watts put back to `W`) to a constant printed in the guide, and stops with a clear message on
+  a mismatch. A dropped or damaged literal line, or `- ` inserted inside a token, can then
+  never reach the database.
+- No step says "delete the one with the higher id": the block prints exactly what to delete.
+  Step 6's query shows the result of the same rule. Chapter 12 uses the same rule.
+
+R12. **Every Python here-document ends safely.** A reader's copy may leave a trailing space after
+the closing `EOF`, which leaves the shell waiting at a `>` prompt. Every Python here-document in
+the guide gets the same `EOF = None` last line as the Post Init block, and the guide says once,
+in the conventions section where it explains how to copy commands (chapter 1 or wherever the
+guide explains conventions), what to do at a `>` prompt.
+
+R10 is enforced by the build: inside a chapter-written block, a newline inside a single-quoted
+string, or a backslash-newline inside a double-quoted string, fails `--check-lines` (a small
+shell quote scanner; here-document bodies are skipped). Chapter 4's multi-line `sh -c '...'`
+scripts become `sh <<'EOF'` here-documents, as chapters 9 to 11 already do.
+
+R8 is tightened: inline code in a table cell is at most 30 characters (a failure, not a
+warning, in `--check-lines`); longer paths and URLs go in the text below the table. Every
+command the reader is told to run is a code block (the list in the round-2 findings).
 
 ## Ownership
 

@@ -210,10 +210,15 @@ image is in the local image store.
 
     The output has six lines, each a file name followed by `: OK`.
 
-4. If a line reads `FAILED`, delete that file, for example
-   `sudo rm /mnt/tank/ai/models/gguf/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf`, and download it again with
-   the function of [Start the model downloads](#start-the-model-downloads): `dl coder-moe`, then
-   `sudo docker wait dl-coder-moe` and `sudo docker rm dl-coder-moe`. Repeat this task.
+4. If a line reads `FAILED`, delete that file and download it again with the function of
+   [Start the model downloads](#start-the-model-downloads). For example, for the `coder-moe` file:
+
+        sudo rm /mnt/tank/ai/models/gguf/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf
+        dl coder-moe
+        sudo docker wait dl-coder-moe
+        sudo docker rm dl-coder-moe
+
+    Repeat this task.
 
 5. Return to your home directory:
 
@@ -552,8 +557,10 @@ app's **Edit** screen later shows only these lines, not the included files.
     App names use lower-case letters, digits and hyphens, start with a letter, and have at most 40
     characters.
 
-3. Enter the following YAML in **Custom Config**. It is the file
-   `stack/inference/truenas-app.yaml` of the release:
+3. Enter the YAML of the file `stack/inference/truenas-app.yaml` of the release in
+   **Custom Config**. Copy it from that file in the clone on the workstation, opened in a text
+   editor, not from this guide: YAML depends on its leading spaces, which a copy from a PDF can
+   lose. The file holds these lines:
 
     {{ include stack/inference/truenas-app.yaml }}
 
@@ -579,10 +586,14 @@ app's **Edit** screen later shows only these lines, not the included files.
 
     !!! note
         PostgreSQL's first start on a dataset with the **Apps** preset (NFSv4 ACL) was not tested.
-        If `litellm-db` keeps restarting and `sudo docker logs --tail 30 litellm-db` shows a
-        permissions error for `/var/lib/postgresql/data/pgdata` (for example from `chmod`), the
-        dataset's ACL refuses the mode that PostgreSQL sets on its data directory. `litellm` then
-        never starts, because it waits for a healthy database, and the app stays **Deploying**.
+        If `litellm-db` keeps restarting, read its log:
+
+            sudo docker logs --tail 30 litellm-db
+
+        A permissions error for `/var/lib/postgresql/data/pgdata` (for example from `chmod`) means
+        that the dataset's ACL refuses the mode that PostgreSQL sets on its data directory.
+        `litellm` then never starts, because it waits for a healthy database, and the app stays
+        **Deploying**.
         Recreate the empty dataset with
         [Recreate the litellm-db dataset with the Generic preset](#recreate-the-litellm-db-dataset-with-the-generic-preset),
         then continue with this step.
@@ -704,14 +715,18 @@ for a minute or more.
     The command waits for the redeploy job and prints its result.
 
 2. Confirm that the running `coder` process uses the new configuration, by printing its command
-   line:
+   line. The variable `PY` holds the Python program that formats the answer:
 
+        PY=$(cat <<'EOF'
+        import json, sys
+        running = json.load(sys.stdin)['running']
+        [print(m['model'], '|', ' '.join(m['cmd'].split())) for m in running]
+        EOF
+        )
         sudo docker exec llama-swap sh -c \
             'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
           curl -fsS -H @- http://127.0.0.1:8080/running' |
-          python3 -c "import json, sys; \
-            [print(m['model'], '|', ' '.join(m['cmd'].split())) \
-             for m in json.load(sys.stdin)['running']]"
+          python3 -c "$PY"
 
     Each line shows a loaded model and the flags it runs with.
 
@@ -747,19 +762,25 @@ to `curl` on standard input from the TrueNAS shell.
 
 2. List the loaded models and their state:
 
+        PY=$(cat <<'EOF'
+        import json, sys
+        running = json.load(sys.stdin)['running']
+        [print(m['model'], m['state']) for m in running]
+        EOF
+        )
         sudo docker exec llama-swap sh -c \
             'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
           curl -fsS -H @- http://127.0.0.1:8080/running' |
-          python3 -c "import json, sys; \
-            [print(m['model'], m['state']) for m in json.load(sys.stdin)['running']]"
+          python3 -c "$PY"
 
     The output lists `coder`, `embed` and `rerank`, each with the state `ready`. Loading `coder`
     takes a minute or more after a start; repeat the command until it shows `ready`.
 
 3. Check LiteLLM and its database:
 
-        sudo docker exec litellm python3 -c "import urllib.request as u; \
-          print(u.urlopen('http://127.0.0.1:4000/health/readiness').read().decode())"
+        U=http://127.0.0.1:4000/health/readiness
+        sudo docker exec litellm python3 -c \
+            "import urllib.request as u; print(u.urlopen('$U').read().decode())"
 
     The output contains `"status":"healthy"` and `"db":"connected"`.
 
@@ -853,17 +874,28 @@ with the master key, through the same names that clients will use.
         sudo -v
 
 2. Ask `coder-fast` for a short program directly at llama-swap, and print the timing figures of the
-   answer:
+   answer. The variable `B` holds the request body, and `PY` the Python program that prints the
+   figures:
 
-        echo '{"model": "coder-fast", "max_tokens": 256, "messages": [{"role": "user",
-          "content": "Write a Python function that checks whether a number is prime."}]}' |
+        B=$(cat <<'EOF'
+        {"model": "coder-fast", "max_tokens": 256, "messages": [{"role": "user",
+        "content": "Write a Python function that checks whether a number is prime."}]}
+        EOF
+        )
+        PY=$(cat <<'EOF'
+        import json, sys
+        t = json.load(sys.stdin)['timings']
+        keys = ('prompt_n', 'predicted_n', 'predicted_per_second',
+        'draft_n', 'draft_n_accepted')
+        print({k: t.get(k) for k in keys})
+        EOF
+        )
+        printf '%s\n' "$B" |
           sudo docker exec -i llama-swap sh -c 'body=$(cat)
+            U=http://127.0.0.1:8080/v1/chat/completions
             printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
-            curl -sS -d "$body" -H @- -H "Content-Type: application/json" \
-              http://127.0.0.1:8080/v1/chat/completions' |
-          python3 -c "import json, sys; t = json.load(sys.stdin)['timings']; \
-            print({k: t.get(k) for k in ('prompt_n', 'predicted_n', 'predicted_per_second', \
-            'draft_n', 'draft_n_accepted')})"
+            curl -sS -d "$body" -H @- -H "Content-Type: application/json" "$U"' |
+          python3 -c "$PY"
 
     `predicted_per_second` is the generation speed, about 50 to 65 tokens per second (estimate).
     `draft_n` and `draft_n_accepted` are greater than 0 when speculative decoding with the MTP head
@@ -876,72 +908,107 @@ with the master key, through the same names that clients will use.
 
 4. List the model names that LiteLLM serves:
 
+        PY=$(cat <<'EOF'
+        import json, sys
+        print(' '.join(sorted(m['id'] for m in json.load(sys.stdin)['data'])))
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$MK" |
           sudo docker exec -i llama-swap curl -sS -H @- http://litellm:4000/v1/models |
-          python3 -c "import json, sys; \
-            print(' '.join(sorted(m['id'] for m in json.load(sys.stdin)['data'])))"
+          python3 -c "$PY"
 
     The output is the eight names: `local-coder local-coder-moe local-embed local-fast local-haiku
     local-opus local-rerank local-sonnet`.
 
 5. Send a chat request in the OpenAI format to `local-fast`:
 
+        B=$(cat <<'EOF'
+        {"model": "local-fast", "max_tokens": 16,
+        "messages": [{"role": "user", "content": "Reply with the single word OK."}]}
+        EOF
+        )
+        PY=$(cat <<'EOF'
+        import json, sys
+        d = json.load(sys.stdin)
+        print(d['choices'][0]['message']['content'] if 'choices' in d else d)
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$MK" |
           sudo docker exec -i llama-swap curl -sS -H @- -H 'Content-Type: application/json' \
-            -d '{"model": "local-fast", "max_tokens": 16,
-                 "messages": [{"role": "user", "content": "Reply with the single word OK."}]}' \
-            http://litellm:4000/v1/chat/completions |
-          python3 -c "import json, sys; d = json.load(sys.stdin); \
-            print(d['choices'][0]['message']['content'] if 'choices' in d else d)"
+            -d "$B" http://litellm:4000/v1/chat/completions |
+          python3 -c "$PY"
 
     The output is `OK`.
 
 6. Send a request in the Anthropic format, as Claude Code does, to `local-haiku`:
 
+        B=$(cat <<'EOF'
+        {"model": "local-haiku", "max_tokens": 16,
+        "messages": [{"role": "user", "content": "Reply with the single word OK."}]}
+        EOF
+        )
+        PY=$(cat <<'EOF'
+        import json, sys
+        d = json.load(sys.stdin)
+        t = [b.get('text', '') for b in d.get('content', []) if b.get('type') == 'text']
+        print(''.join(t) or d)
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$MK" |
           sudo docker exec -i llama-swap curl -sS -H @- -H 'Content-Type: application/json' \
             -H 'anthropic-version: 2023-06-01' \
-            -d '{"model": "local-haiku", "max_tokens": 16,
-                 "messages": [{"role": "user", "content": "Reply with the single word OK."}]}' \
-            http://litellm:4000/v1/messages |
-          python3 -c "import json, sys; d = json.load(sys.stdin); \
-            print(''.join(b.get('text', '') for b in d.get('content', []) \
-            if b.get('type') == 'text') or d)"
+            -d "$B" http://litellm:4000/v1/messages |
+          python3 -c "$PY"
 
     The output is `OK`.
 
 7. Request an embedding from `local-embed` and print the length of the vector:
 
+        PY=$(cat <<'EOF'
+        import json, sys
+        print(len(json.load(sys.stdin)['data'][0]['embedding']))
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$MK" |
           sudo docker exec -i llama-swap curl -sS -H @- -H 'Content-Type: application/json' \
             -d '{"model": "local-embed", "input": "local agent stack"}' \
             http://litellm:4000/v1/embeddings |
-          python3 -c "import json, sys; \
-            print(len(json.load(sys.stdin)['data'][0]['embedding']))"
+          python3 -c "$PY"
 
     The output is `1024`.
 
 8. Rerank two documents with `local-rerank`:
 
+        B=$(cat <<'EOF'
+        {"model": "local-rerank", "query": "What is the capital of France?",
+        "documents": ["Paris is the capital of France.", "A GPU has many small cores."]}
+        EOF
+        )
+        PY=$(cat <<'EOF'
+        import json, sys
+        results = json.load(sys.stdin)['results']
+        print([(r['index'], round(r['relevance_score'], 3)) for r in results])
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$MK" |
           sudo docker exec -i llama-swap curl -sS -H @- -H 'Content-Type: application/json' \
-            -d '{"model": "local-rerank", "query": "What is the capital of France?",
-                 "documents": ["Paris is the capital of France.",
-                               "A GPU has many small cores."]}' \
-            http://litellm:4000/v1/rerank |
-          python3 -c "import json, sys; \
-            print([(r['index'], round(r['relevance_score'], 3)) \
-            for r in json.load(sys.stdin)['results']])"
+            -d "$B" http://litellm:4000/v1/rerank |
+          python3 -c "$PY"
 
     The output lists both documents; document `0` has the higher score.
 
 9. Check one model's health the safe way:
 
+        PY=$(cat <<'EOF'
+        import json, sys
+        d = json.load(sys.stdin)
+        print('healthy:', d.get('healthy_count'), 'unhealthy:', d.get('unhealthy_count'))
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$MK" |
           sudo docker exec -i llama-swap curl -sS -H @- \
             'http://litellm:4000/health?model=local-coder' |
-          python3 -c "import json, sys; d = json.load(sys.stdin); \
-            print('healthy:', d.get('healthy_count'), 'unhealthy:', d.get('unhealthy_count'))"
+          python3 -c "$PY"
 
     The output is `healthy: 1 unhealthy: 0`.
 
@@ -1009,17 +1076,23 @@ is the text alone. Chapter 9 sends the same image as the optional evaluation cas
 
 4. Send the image in the OpenAI format to `local-fast`, and time the request:
 
+        B=$(cat <<EOF
+        {"model": "local-fast", "max_tokens": 32,
+        "messages": [{"role": "user", "content": [
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,$IMG64"}},
+        {"type": "text", "text": "Reply with the text in the image and nothing else."}]}]}
+        EOF
+        )
+        PY=$(cat <<'EOF'
+        import json, sys
+        d = json.load(sys.stdin)
+        print(d['choices'][0]['message']['content'] if 'choices' in d else d)
+        EOF
+        )
         time printf 'Authorization: Bearer %s\n' "$MK" |
           sudo docker exec -i llama-swap curl -sS -H @- -H 'Content-Type: application/json' \
-            -d '{"model": "local-fast", "max_tokens": 32,
-                 "messages": [{"role": "user", "content": [
-                   {"type": "image_url",
-                    "image_url": {"url": "data:image/png;base64,'"$IMG64"'"}},
-                   {"type": "text",
-                    "text": "Reply with the text in the image and nothing else."}]}]}' \
-            http://litellm:4000/v1/chat/completions |
-          python3 -c "import json, sys; d = json.load(sys.stdin); \
-            print(d['choices'][0]['message']['content'] if 'choices' in d else d)"
+            -d "$B" http://litellm:4000/v1/chat/completions |
+          python3 -c "$PY"
 
     The output is `MAPLE 74`, followed by the time the command took. It is longer than for the text
     request of step 5 of [Send test requests through ai-net](#send-test-requests-through-ai-net),
@@ -1028,19 +1101,26 @@ is the text alone. Chapter 9 sends the same image as the optional evaluation cas
 
 5. Send the image in the Anthropic format, as Claude Code does, to `local-haiku`:
 
+        B=$(cat <<EOF
+        {"model": "local-haiku", "max_tokens": 32,
+        "messages": [{"role": "user", "content": [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png",
+        "data": "$IMG64"}},
+        {"type": "text", "text": "Reply with the text in the image and nothing else."}]}]}
+        EOF
+        )
+        PY=$(cat <<'EOF'
+        import json, sys
+        d = json.load(sys.stdin)
+        t = [b.get('text', '') for b in d.get('content', []) if b.get('type') == 'text']
+        print(''.join(t) or d)
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$MK" |
           sudo docker exec -i llama-swap curl -sS -H @- -H 'Content-Type: application/json' \
             -H 'anthropic-version: 2023-06-01' \
-            -d '{"model": "local-haiku", "max_tokens": 32,
-                 "messages": [{"role": "user", "content": [
-                   {"type": "image", "source": {"type": "base64", "media_type": "image/png",
-                    "data": "'"$IMG64"'"}},
-                   {"type": "text",
-                    "text": "Reply with the text in the image and nothing else."}]}]}' \
-            http://litellm:4000/v1/messages |
-          python3 -c "import json, sys; d = json.load(sys.stdin); \
-            print(''.join(b.get('text', '') for b in d.get('content', []) \
-            if b.get('type') == 'text') or d)"
+            -d "$B" http://litellm:4000/v1/messages |
+          python3 -c "$PY"
 
     The output is `MAPLE 74`.
 
@@ -1135,30 +1215,46 @@ TrueNAS, in the shell from the previous topic.
 
 2. Create the key for `c4dev`:
 
+        B=$(cat <<'EOF'
+        {"key_alias": "c4dev",
+        "models": ["local-coder", "local-fast", "local-coder-moe", "local-opus",
+        "local-sonnet", "local-haiku", "local-embed", "local-rerank"],
+        "metadata": {"client": "c4dev: OpenCode and Claude Code"}}
+        EOF
+        )
+        PY=$(cat <<'EOF'
+        import json, sys
+        d = json.load(sys.stdin)
+        print(d.get('key_alias'), d.get('key') or d)
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$MK" |
           sudo docker exec -i llama-swap curl -sS -H @- -H 'Content-Type: application/json' \
-            -d '{"key_alias": "c4dev",
-                 "models": ["local-coder", "local-fast", "local-coder-moe", "local-opus",
-                            "local-sonnet", "local-haiku", "local-embed", "local-rerank"],
-                 "metadata": {"client": "c4dev: OpenCode and Claude Code"}}' \
-            http://litellm:4000/key/generate |
-          python3 -c "import json, sys; d = json.load(sys.stdin); \
-            print(d.get('key_alias'), d.get('key') or d)"
+            -d "$B" http://litellm:4000/key/generate |
+          python3 -c "$PY"
 
     The output is the alias followed by the new key, `c4dev sk-...`. Copy the key now; the next
     task stores it.
 
 3. Create the key for the Mac:
 
+        B=$(cat <<'EOF'
+        {"key_alias": "mac",
+        "models": ["local-coder", "local-fast", "local-coder-moe", "local-opus",
+        "local-sonnet", "local-haiku", "local-embed", "local-rerank"],
+        "metadata": {"client": "Mac: OpenCode and Claude Code"}}
+        EOF
+        )
+        PY=$(cat <<'EOF'
+        import json, sys
+        d = json.load(sys.stdin)
+        print(d.get('key_alias'), d.get('key') or d)
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$MK" |
           sudo docker exec -i llama-swap curl -sS -H @- -H 'Content-Type: application/json' \
-            -d '{"key_alias": "mac",
-                 "models": ["local-coder", "local-fast", "local-coder-moe", "local-opus",
-                            "local-sonnet", "local-haiku", "local-embed", "local-rerank"],
-                 "metadata": {"client": "Mac: OpenCode and Claude Code"}}' \
-            http://litellm:4000/key/generate |
-          python3 -c "import json, sys; d = json.load(sys.stdin); \
-            print(d.get('key_alias'), d.get('key') or d)"
+            -d "$B" http://litellm:4000/key/generate |
+          python3 -c "$PY"
 
     The output is `mac sk-...`. Copy the key.
 
@@ -1211,8 +1307,12 @@ server's environment files.
 
 #### Results
 
-Both keys are stored on `c4dev`. When Chapter 7 asks for a workstation's key, display it with
-`cat ~/.config/local-agent-stack/secrets/litellm-c4dev.key` (or `litellm-mac.key`) and paste it.
+Both keys are stored on `c4dev`. When Chapter 7 asks for a workstation's key, display it and paste
+it; for the Mac, use `litellm-mac.key` in place of `litellm-c4dev.key`:
+
+```
+cat ~/.config/local-agent-stack/secrets/litellm-c4dev.key
+```
 
 ### Verify a LiteLLM key
 
@@ -1225,20 +1325,29 @@ Both keys are stored on `c4dev`. When Chapter 7 asks for a workstation's key, di
 
 2. List the names that the key may use:
 
+        PY=$(cat <<'EOF'
+        import json, sys
+        print(' '.join(sorted(m['id'] for m in json.load(sys.stdin)['data'])))
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$KEY" |
           sudo docker exec -i llama-swap curl -sS -H @- http://litellm:4000/v1/models |
-          python3 -c "import json, sys; \
-            print(' '.join(sorted(m['id'] for m in json.load(sys.stdin)['data'])))"
+          python3 -c "$PY"
 
     For a workstation key, the output is all eight names. For the key of Open WebUI (Chapter 6), it
     is `local-coder local-coder-moe local-embed local-fast local-rerank`.
 
 3. Display the key's own record:
 
+        PY=$(cat <<'EOF'
+        import json, sys
+        i = json.load(sys.stdin)['info']
+        print(i.get('key_alias'), i.get('status'), i.get('spend'))
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$KEY" |
           sudo docker exec -i llama-swap curl -sS -H @- http://litellm:4000/key/info |
-          python3 -c "import json, sys; i = json.load(sys.stdin)['info']; \
-            print(i.get('key_alias'), i.get('status'), i.get('spend'))"
+          python3 -c "$PY"
 
     The output is the key's alias, `active`, and its spend so far.
 
@@ -1320,9 +1429,12 @@ keep working with a new master key, and step 8 checks it.
 
 2. On the workstation, print a new key with the first command above and copy it.
 
-3. Open `~/.config/local-agent-stack/secrets/inference.env` in a text editor, for example
-   `nano ~/.config/local-agent-stack/secrets/inference.env`, set `LITELLM_MASTER_KEY` to the new
-   key, and save the file.
+3. Open `~/.config/local-agent-stack/secrets/inference.env` in a text editor, for example with
+   `nano`:
+
+        nano ~/.config/local-agent-stack/secrets/inference.env
+
+    Set `LITELLM_MASTER_KEY` to the new key, and save the file.
 
 4. Copy the file to the server with
    [Copy a changed environment file to TrueNAS](#copy-a-changed-environment-file-to-truenas), using
@@ -1596,12 +1708,17 @@ and takes no VRAM.
 
 6. Load the production model again, so that it is ready for clients:
 
-        echo '{"model": "coder-fast", "max_tokens": 16,
-          "messages": [{"role": "user", "content": "Reply with the single word OK."}]}' |
+        B=$(cat <<'EOF'
+        {"model": "coder-fast", "max_tokens": 16,
+        "messages": [{"role": "user", "content": "Reply with the single word OK."}]}
+        EOF
+        )
+        printf '%s\n' "$B" |
           sudo docker exec -i llama-swap sh -c 'body=$(cat)
+            U=http://127.0.0.1:8080/v1/chat/completions
+            C="Content-Type: application/json"
             printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
-            curl -sS -o /dev/null -w "%{http_code}\n" -d "$body" -H @- \
-              -H "Content-Type: application/json" http://127.0.0.1:8080/v1/chat/completions'
+            curl -sS -o /dev/null -w "%{http_code}\n" -d "$body" -H @- -H "$C" "$U"'
 
     The output is `200` once the model has loaded.
 
@@ -1722,13 +1839,12 @@ Fallback B also shrinks the window that every client relies on.
     (`coder-moe`) `-c 65536 -np 1`. If the output differs, the release's file has changed; compare
     the copy with it and edit the copy by hand.
 
-4. Write the compose override file:
+4. Write the compose override file. It is written in YAML's flow style, with braces and brackets,
+   so its meaning does not depend on leading spaces, which a copy from a PDF can lose:
 
         sudo tee /mnt/tank/ai/appdata/llama-swap/fallback.override.yaml > /dev/null <<'EOF'
-        services:
-          llama-swap:
-            volumes:
-              - /mnt/tank/ai/appdata/llama-swap/config.yaml:/app/config.yaml:ro
+        {services: {llama-swap: {volumes: [
+        "/mnt/tank/ai/appdata/llama-swap/config.yaml:/app/config.yaml:ro"]}}}
         EOF
 
     Compose merges volume entries by their target path, so this entry replaces the release's
@@ -1736,14 +1852,13 @@ Fallback B also shrinks the window that every client relies on.
 
 5. Go to **Apps** > **Installed**, select `ai-inference`, and click **Edit**.
 
-6. Replace the YAML in **Custom Config** with the following:
+6. Replace the YAML in **Custom Config** with the following, which is also in flow style:
 
-        include:
-          - path:
-              - /mnt/tank/ai/stacks/local-agent-stack/stack/inference/compose.yaml
-              - /mnt/tank/ai/appdata/llama-swap/fallback.override.yaml
-            env_file: /mnt/tank/ai/secrets/inference.env
-        services: {}
+        {include: [{path: [
+        /mnt/tank/ai/stacks/local-agent-stack/stack/inference/compose.yaml,
+        /mnt/tank/ai/appdata/llama-swap/fallback.override.yaml],
+        env_file: /mnt/tank/ai/secrets/inference.env}],
+        services: {}}
 
 7. Click **Save**.
 
@@ -1763,7 +1878,7 @@ Fallback B also shrinks the window that every client relies on.
 
         overrides = ["/mnt/tank/ai/appdata/llama-swap/fallback.override.yaml"]
 
-    `deploy.py apply` then writes the same two-path YAML as step 6, followed by its content hashes,
+    `deploy.py apply` then writes the YAML of step 6 in block style, followed by its content hashes,
     and keeps it on every later apply. `deploy.py plan` shows
     `override: /mnt/tank/ai/appdata/llama-swap/fallback.override.yaml` under the app. Without the
     line, `apply` would replace the YAML with the four lines of `truenas-app.yaml` and drop the
@@ -1783,11 +1898,15 @@ cd ~/local-agent-stack
 ```
 
 Without a desired-state file, edit the app instead, replace **Custom Config** with the four lines of
-`stack/inference/truenas-app.yaml` from
+`stack/inference/truenas-app.yaml`, copied from the file in the workstation clone as in
 [Install ai-inference with Install via YAML](#install-ai-inference-with-install-via-yaml), and
 click **Save**. In both cases, the copy and the override file under
-`/mnt/tank/ai/appdata/llama-swap` are no longer used; delete them with
-`sudo rm /mnt/tank/ai/appdata/llama-swap/config.yaml /mnt/tank/ai/appdata/llama-swap/fallback.override.yaml`.
+`/mnt/tank/ai/appdata/llama-swap` are no longer used; delete them:
+
+```
+sudo rm /mnt/tank/ai/appdata/llama-swap/config.yaml \
+    /mnt/tank/ai/appdata/llama-swap/fallback.override.yaml
+```
 
 ### Choose the CPU threads of coder
 
@@ -1848,12 +1967,16 @@ Table: Thread settings of coder
 
         sudo -v
         PROMPT='Write a Python module that parses a CSV file of orders and prints totals'
-        echo '{"model": "coder-fast", "max_tokens": 1024, "messages": [{"role": "user",
-          "content": "'"$PROMPT"' per customer."}]}' |
+        B=$(cat <<EOF
+        {"model": "coder-fast", "max_tokens": 1024, "messages": [{"role": "user",
+        "content": "$PROMPT per customer."}]}
+        EOF
+        )
+        printf '%s\n' "$B" |
           sudo docker exec -i llama-swap sh -c 'body=$(cat)
+            U=http://127.0.0.1:8080/v1/chat/completions
             printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
-            curl -sS -o /dev/null -d "$body" -H @- -H "Content-Type: application/json" \
-              http://127.0.0.1:8080/v1/chat/completions' &
+            curl -sS -o /dev/null -d "$body" -H @- -H "Content-Type: application/json" "$U"' &
 
 6. While the answer is generated, display the busiest processes twice, five seconds apart:
 
@@ -1948,11 +2071,16 @@ To see whether the chat template of `coder` declares parallel tool calls, ask it
 for its properties:
 
 ```
+PY=$(cat <<'EOF'
+import json, sys
+caps = json.load(sys.stdin)['chat_template_caps']
+print(caps.get('supports_parallel_tool_calls'))
+EOF
+)
 sudo docker exec llama-swap sh -c \
     'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
   curl -fsS -H @- http://127.0.0.1:8080/upstream/coder/props' |
-  python3 -c "import json, sys; caps = json.load(sys.stdin)['chat_template_caps']; \
-    print(caps.get('supports_parallel_tool_calls'))"
+  python3 -c "$PY"
 ```
 
 The output is `True` or `False`.
@@ -2024,10 +2152,12 @@ replaces it through a compose override file.
    session.
 
 7. On a workstation, open `https://models.lab.example.com/ui` in a browser. It asks for a user name
-   and a password and accepts the llama-swap key as the password; display the key on TrueNAS with
-   `sudo sed -n 's/^LLAMA_SWAP_API_KEY=//p' /mnt/tank/ai/secrets/inference.env`. Open the recent
-   requests of `coder` and read the captured request and response. The labels of llama-swap's
-   interface are not described in this guide.
+   and a password and accepts the llama-swap key as the password. Display the key on TrueNAS:
+
+        sudo sed -n 's/^LLAMA_SWAP_API_KEY=//p' /mnt/tank/ai/secrets/inference.env
+
+    Open the recent requests of `coder` and read the captured request and response. The labels of
+    llama-swap's interface are not described in this guide.
 
 8. Turn the capture off. With a fallback, change its copy back and redeploy:
 
@@ -2036,7 +2166,7 @@ replaces it through a compose override file.
         sudo midclt call -j app.redeploy ai-inference
 
     Without a fallback, edit the app, replace **Custom Config** with the four lines of
-    `stack/inference/truenas-app.yaml` from
+    `stack/inference/truenas-app.yaml`, copied from the file in the workstation clone as in
     [Install ai-inference with Install via YAML](#install-ai-inference-with-install-via-yaml), click
     **Save**, and delete the copy and the override file:
 
@@ -2051,9 +2181,9 @@ replaces it through a compose override file.
 
     Without a fallback, the source is
     `/mnt/tank/ai/stacks/local-agent-stack/stack/inference/llama-swap/config.yaml`. With a
-    fallback, it is the copy, and
-    `sudo grep -n '^captureBuffer' /mnt/tank/ai/appdata/llama-swap/config.yaml` ends in
-    `captureBuffer: 0`.
+    fallback, it is the copy; check that its `captureBuffer` line reads `captureBuffer: 0`:
+
+        sudo grep -n '^captureBuffer' /mnt/tank/ai/appdata/llama-swap/config.yaml
 
 #### Results
 
@@ -2099,27 +2229,43 @@ What the direct route loses:
 
 2. Send a request in the OpenAI format to `coder-fast`. Replace `lab.example.com` with your domain:
 
+        B=$(cat <<'EOF'
+        {"model": "coder-fast", "max_tokens": 16,
+        "messages": [{"role": "user", "content": "Reply with the single word OK."}]}
+        EOF
+        )
+        PY=$(cat <<'EOF'
+        import json, sys
+        d = json.load(sys.stdin)
+        print(d['choices'][0]['message']['content'] if 'choices' in d else d)
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$LSK" |
           curl -sS -H @- -H 'Content-Type: application/json' \
-            -d '{"model": "coder-fast", "max_tokens": 16,
-                 "messages": [{"role": "user", "content": "Reply with the single word OK."}]}' \
-            https://models.lab.example.com/v1/chat/completions |
-          python3 -c "import json, sys; d = json.load(sys.stdin); \
-            print(d['choices'][0]['message']['content'] if 'choices' in d else d)"
+            -d "$B" https://models.lab.example.com/v1/chat/completions |
+          python3 -c "$PY"
 
     The output is `OK`.
 
 3. Send a request in the Anthropic format:
 
+        B=$(cat <<'EOF'
+        {"model": "coder-fast", "max_tokens": 16,
+        "messages": [{"role": "user", "content": "Reply with the single word OK."}]}
+        EOF
+        )
+        PY=$(cat <<'EOF'
+        import json, sys
+        d = json.load(sys.stdin)
+        t = [b.get('text', '') for b in d.get('content', []) if b.get('type') == 'text']
+        print(''.join(t) or d)
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$LSK" |
           curl -sS -H @- -H 'Content-Type: application/json' \
             -H 'anthropic-version: 2023-06-01' \
-            -d '{"model": "coder-fast", "max_tokens": 16,
-                 "messages": [{"role": "user", "content": "Reply with the single word OK."}]}' \
-            https://models.lab.example.com/v1/messages |
-          python3 -c "import json, sys; d = json.load(sys.stdin); \
-            print(''.join(b.get('text', '') for b in d.get('content', []) \
-            if b.get('type') == 'text') or d)"
+            -d "$B" https://models.lab.example.com/v1/messages |
+          python3 -c "$PY"
 
     The output is `OK`.
 
@@ -2265,8 +2411,11 @@ The profiles share one GPU, and only one of the two models is loaded at a time:
 
 A client selects the fast profile by requesting `local-coder-moe`; nothing changes on the server.
 This task switches from the TrueNAS shell, to see the swap and its cost. From Chapter 7 on, select
-`local/local-coder-moe` in OpenCode for a whole session, for example
-`opencode run --model local/local-coder-moe "<task>"`.
+`local/local-coder-moe` in OpenCode for a whole session, for example:
+
+```
+opencode run --model local/local-coder-moe "<task>"
+```
 
 #### Steps
 
@@ -2277,23 +2426,36 @@ This task switches from the TrueNAS shell, to see the swap and its cost. From Ch
 
 2. Send a request to `local-coder-moe`:
 
+        B=$(cat <<'EOF'
+        {"model": "local-coder-moe", "max_tokens": 1024,
+        "messages": [{"role": "user", "content": "Reply with the single word OK."}]}
+        EOF
+        )
+        PY=$(cat <<'EOF'
+        import json, sys
+        d = json.load(sys.stdin)
+        print(d['choices'][0]['message']['content'] if 'choices' in d else d)
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$MK" |
           sudo docker exec -i llama-swap curl -sS -H @- -H 'Content-Type: application/json' \
-            -d '{"model": "local-coder-moe", "max_tokens": 1024,
-                 "messages": [{"role": "user", "content": "Reply with the single word OK."}]}' \
-            http://litellm:4000/v1/chat/completions |
-          python3 -c "import json, sys; d = json.load(sys.stdin); \
-            print(d['choices'][0]['message']['content'] if 'choices' in d else d)"
+            -d "$B" http://litellm:4000/v1/chat/completions |
+          python3 -c "$PY"
 
     The answer takes longer than usual while llama-swap loads the model, then the output is `OK`.
 
 3. List the loaded models:
 
+        PY=$(cat <<'EOF'
+        import json, sys
+        running = json.load(sys.stdin)['running']
+        [print(m['model'], m['state']) for m in running]
+        EOF
+        )
         sudo docker exec llama-swap sh -c \
             'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
           curl -fsS -H @- http://127.0.0.1:8080/running' |
-          python3 -c "import json, sys; \
-            [print(m['model'], m['state']) for m in json.load(sys.stdin)['running']]"
+          python3 -c "$PY"
 
     The output lists `coder-moe`, `embed` and `rerank` as `ready`; `coder` is no longer listed.
 
@@ -2332,13 +2494,21 @@ The fast profile is loaded, with its vision projector. The `-t` and `--n-cpu-moe
 
 1. Send a request to a name based on `coder`:
 
+        B=$(cat <<'EOF'
+        {"model": "local-fast", "max_tokens": 16,
+        "messages": [{"role": "user", "content": "Reply with the single word OK."}]}
+        EOF
+        )
+        PY=$(cat <<'EOF'
+        import json, sys
+        d = json.load(sys.stdin)
+        print(d['choices'][0]['message']['content'] if 'choices' in d else d)
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$MK" |
           sudo docker exec -i llama-swap curl -sS -H @- -H 'Content-Type: application/json' \
-            -d '{"model": "local-fast", "max_tokens": 16,
-                 "messages": [{"role": "user", "content": "Reply with the single word OK."}]}' \
-            http://litellm:4000/v1/chat/completions |
-          python3 -c "import json, sys; d = json.load(sys.stdin); \
-            print(d['choices'][0]['message']['content'] if 'choices' in d else d)"
+            -d "$B" http://litellm:4000/v1/chat/completions |
+          python3 -c "$PY"
 
     The output is `OK` after `coder` has loaded.
 

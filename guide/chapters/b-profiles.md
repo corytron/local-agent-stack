@@ -146,9 +146,10 @@ To use the fast profile from OpenCode:
 
 3. Pass `--model local/local-coder-moe` to every `opencode run` of the working session.
 
-4. When the session ends, send any request to `local-coder`, for example
-   `opencode run "Reply with the single word OK."`, so that the default model is loaded for the
-   other clients.
+4. When the session ends, send any request to `local-coder`, so that the default model is
+   loaded for the other clients, for example:
+
+        opencode run "Reply with the single word OK."
 
 ### RAG-on-GPU profile
 

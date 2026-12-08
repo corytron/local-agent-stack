@@ -243,14 +243,17 @@ the stock behavior, and a lower value caps it.
 You create the task from **System** > **Shell** with one command that calls the TrueNAS API, not
 by typing into the **Init/Shutdown Scripts** card. The task's command is one long line, and a
 line break that a copy from the PDF adds to a web form changes it: a command copied as
-`nvidia-smi - pm 1` fails, and nothing reports it. The command in step 3 builds the value from
-short pieces, so it is stored exactly as shown at the end of this task whatever line breaks the
-copy contains.
+`nvidia-smi - pm 1` fails, and nothing reports it. The block in step 3 builds the value from
+short pieces, so a line break in the copy cannot change the stored command. If the copy is
+damaged in another way, the block either still works or stops with a Python or shell error
+before it writes anything; see step 3.
 
-If a task with the description `GPU persistence mode`, or any task whose command calls
-`nvidia-smi`, already exists (for example one set up from an earlier release of this guide), the
-command updates that task instead of adding a second one. Run it again at any time to change the
-power limit or to repair the stored command.
+The block updates an existing task instead of adding a second one. It picks the task whose
+description is exactly `GPU persistence mode`. If there is none, it picks a **Post Init**
+task of type **Command** whose command calls `nvidia`, such as one set up from an earlier
+release of this guide, even if a copy damaged it to `nvidia- smi`. It never changes a task
+that runs at another time or a task of type **Script**. Run the block again at any time to
+change the power limit or to repair the stored command.
 
 Table: Post Init task settings
 
@@ -262,12 +265,14 @@ Table: Post Init task settings
 | **Enabled** | Selected |
 | **Timeout** | `150` |
 
-At every boot the stored command waits up to two minutes for the driver to answer, turns on
-persistence mode (which keeps the driver initialized between jobs), sets the power limit, and
-reads both back. Every `nvidia-smi` call has a time limit. The command writes what happened to
-`/var/log/gpu.log`; if that file cannot be written, the settings are still applied. The command
-exits with an error unless the card ends with persistence mode `Enabled` and the requested
-enforced power limit, so TrueNAS records a failed task.
+At every boot the stored command asks the driver up to 60 times, two seconds apart, whether it
+answers; each try is stopped after 10 seconds, so the wait takes about two minutes when the
+driver fails at once and longer when it hangs. Then the command turns on persistence mode
+(which keeps the driver initialized between jobs), sets the power limit, and reads both back.
+Each of these three `nvidia-smi` calls is stopped after 30 seconds. The command writes what
+they print to `/var/log/gpu.log`; if that file cannot be written, the settings are still
+applied. The command exits with an error unless the card ends with persistence mode `Enabled`
+and exactly the requested enforced power limit, so TrueNAS records a failed task.
 
 Three facts of TrueNAS 25.10 shape the command. The NVIDIA driver is loaded before Post Init
 tasks run. The **Timeout** only stops TrueNAS waiting for the task; it does not stop the command.
@@ -299,40 +304,46 @@ stores the task in its configuration database, so it survives updates.
 3. Create or update the task. Copy the whole block, from the first line to `EOF`:
 
         W="$W" python3 - <<'EOF'
-        import json, os, subprocess
-        w = os.environ["W"]
-        if not w.isdigit():
-            raise SystemExit("Set W to a whole number of watts first.")
-        cmd = ("i=0;until timeout 10 nvidia-smi -L >/dev/null 2>&1"
-               "||[ $i -ge 60 ];do i=$((i+1));sleep 2;done;"
-               "{ date;timeout 30 nvidia-smi -pm 1;"
-               "timeout 30 nvidia-smi -pl " + w + ";"
-               "nvidia-smi --query-gpu=persistence_mode,"
-               "enforced.power.limit --format=csv,noheader;}"
-               " 2>&1|tee /var/log/gpu.log"
-               '|grep "Enabled, ' + w + '"')
-        task = {"type": "COMMAND", "command": cmd, "when": "POSTINIT",
-                "enabled": True, "timeout": 150,
-                "comment": "GPU persistence mode"}
-        def mid(*args):
-            out = subprocess.run(["sudo", "midclt", "call", *args], check=True,
-                                 stdout=subprocess.PIPE, text=True).stdout
-            return json.loads(out)
-        old = [t for t in mid("initshutdownscript.query")
-               if t.get("comment") == "GPU persistence mode"
-               or "nvidia-smi" in (t.get("command") or "")]
-        if old:
-            mid("initshutdownscript.update", str(old[0]["id"]), json.dumps(task))
-            print("Updated task", old[0]["id"])
-        else:
-            print("Created task", mid("initshutdownscript.create", json.dumps(task))["id"])
-        for t in old[1:]:
-            print("Delete the extra task", t["id"], repr(t.get("comment")))
+        import json, os, subprocess, sys
+        EOF = None
+        w = os.environ.get("W", "")
+        run = lambda *a: subprocess.run(a, check=True, stdout=subprocess.PIPE, text=True).stdout
+        mid = lambda *a: json.loads(run("sudo", "midclt", "call", *a))
+        lo, hi = map(float, run("nvidia-smi", "--format=csv,noheader,nounits",
+            "--query-gpu=power.min_limit,power.max_limit").split("\n")[0].split(","))
+        ok = w.isdigit() and lo <= int(w) <= hi
+        ok or sys.exit("Set W to a whole number of watts from %d to %d." % (lo, hi))
+        cmd = ("i=0;until timeout 10 nvidia-smi -L||[ $i -ge 60 ];do i=$((i+1));sleep 2;"
+               "done;{ date;timeout 30 nvidia-smi -pm 1;timeout 30 nvidia-smi -pl " + w +
+               ";timeout 30 nvidia-smi --query-gpu=persistence_mode,enforced.power.limit"
+               " --format=csv,noheader;} 2>&1|tee /var/log/gpu.log"
+               '|grep "Enabled, ' + w + '.00 W"')
+        task = {"type": "COMMAND", "command": cmd, "when": "POSTINIT", "enabled": True,
+                "timeout": 150, "comment": "GPU persistence mode"}
+        ts = [t for t in mid("initshutdownscript.query")
+              if t.get("type") == "COMMAND" and t.get("when") == "POSTINIT"]
+        ts = sorted(ts, key=lambda t: t["id"])
+        old = ([t for t in ts if t.get("comment") == "GPU persistence mode"]
+               or [t for t in ts if "nvidia" in (t.get("command") or "")])
+        act = (["initshutdownscript.update", str(old[0]["id"])] if old
+               else ["initshutdownscript.create"])
+        res = mid(*act, json.dumps(task))
+        print("Updated task" if old else "Created task", res["id"])
+        [print("Delete the extra task", t["id"], repr(t.get("comment"))) for t in old[1:]]
         EOF
 
-    The command prints `Created task <id>` or `Updated task <id>`. If it also prints
+    The block checks `W` against the card's minimum and maximum before it writes anything,
+    then prints `Created task <id>` or `Updated task <id>`. If it also prints
     `Delete the extra task`, delete that task in **System** > **Advanced Settings** >
-    **Init/Shutdown Scripts**: it is a second copy that also calls `nvidia-smi`.
+    **Init/Shutdown Scripts**: it is a second copy of the task.
+
+    If it prints `Set W to a whole number of watts from <min> to <max>.`, repeat step 2 with
+    a value in that range and run the block again. The block needs no indentation, so a copy
+    that loses the leading spaces still works; the line `EOF = None` lets it work also when
+    the copy adds spaces after the last `EOF`. Any other damage makes Python or the shell stop
+    with an error (such as `SyntaxError`) before the block writes anything: copy the block
+    again from the PDF and run it again. If the shell shows a `>` prompt and waits after the
+    paste, the last line did not arrive as `EOF`: type `EOF` and press Enter.
 
 4. Apply the settings now, without a restart:
 
@@ -345,24 +356,29 @@ stores the task in its configuration database, so it survives updates.
 
     The output reads `Enabled`, followed twice by your limit, for example `280.00 W`.
 
-6. Check the stored task:
+6. Print the stored task, one field per line:
 
-        sudo midclt call initshutdownscript.query
+        p='import json,sys;[print(k,v) for t in json.load(sys.stdin) for k,v in t.items()]'
+        f='[["comment", "=", "GPU persistence mode"]]'
+        sudo midclt call initshutdownscript.query "$f" | python3 -c "$p"
 
-    The entry with `"comment": "GPU persistence mode"` shows `"type": "COMMAND"`,
-    `"when": "POSTINIT"`, `"enabled": true` and `"timeout": 150`. Its `command` is one line,
-    shown here in five pieces that join without spaces, with your limit in place of each `W`
-    (this block is for checking, not for copying):
+    The output shows one task, with the lines `type COMMAND`, `when POSTINIT`,
+    `enabled True` and `timeout 150` among them. The line that starts with `command` holds the
+    stored command on one line. Compare it with the following five pieces, which join without
+    spaces; in the stored command, `-pl W` and `Enabled, W.00 W` show your limit, for example
+    `-pl 280` and `Enabled, 280.00 W`:
 
-    ```text
-    i=0;until timeout 10 nvidia-smi -L >/dev/null 2>&1||[ $i -ge 60 ];do i=$((i+1));
-    sleep 2;done;{ date;timeout 30 nvidia-smi -pm 1;timeout 30 nvidia-smi -pl W;
-    nvidia-smi --query-gpu=persistence_mode,
+    ```check
+    i=0;until timeout 10 nvidia-smi -L||[ $i -ge 60 ];do i=$((i+1));sleep 2;done;
+    { date;timeout 30 nvidia-smi -pm 1;timeout 30 nvidia-smi -pl W;
+    timeout 30 nvidia-smi --query-gpu=persistence_mode,
     enforced.power.limit --format=csv,noheader;} 2>&1|tee /var/log/gpu.log|
-    grep "Enabled, W"
+    grep "Enabled, W.00 W"
     ```
 
-    The command must not contain a space after a hyphen, such as `- pm` or `- pl`.
+    The command must not contain a space after a hyphen, such as `- pm` or `- pl`. If the
+    output shows two tasks, delete the one with the higher `id` in **System** >
+    **Advanced Settings** > **Init/Shutdown Scripts**.
 
 #### Results
 
@@ -1094,8 +1110,11 @@ secrets: keep them, and back them up with the rest of the workstation state
 
 The apps can read their environment files, and no other user can. To change a value later, edit
 the file in `~/.config/local-agent-stack/secrets/` on the workstation and repeat this task. To read
-a value on the server, run for example
-`sudo grep '^LITELLM_MASTER_KEY=' /mnt/tank/ai/secrets/inference.env`.
+a value on the server, run for example:
+
+```
+sudo grep '^LITELLM_MASTER_KEY=' /mnt/tank/ai/secrets/inference.env
+```
 
 ## Create TrueNAS API keys for deploy.py
 

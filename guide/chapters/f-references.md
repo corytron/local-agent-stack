@@ -278,12 +278,19 @@ answer:
 
 Include in every report:
 
-- The TrueNAS release (`midclt call system.version` in **System > Shell**) and the release tag
-  of the stack you installed.
+- The TrueNAS release and the release tag of the stack you installed. In **System > Shell**,
+  the following command prints the TrueNAS release:
+
+        midclt call system.version
+
 - The output of `nvidia-smi` on the server.
-- The log of the failing container: `sudo docker logs <container>`, where `<container>` is the
-  fixed name from the stack's compose file, for example `llama-swap` or `litellm`. TrueNAS writes
-  compose errors to `/var/log/app_lifecycle.log`.
+- The log of the failing container, where `<container>` is the fixed name from the stack's
+  compose file, for example `llama-swap` or `litellm`:
+
+        sudo docker logs <container>
+
+    TrueNAS writes compose errors to `/var/log/app_lifecycle.log`.
+
 - What you ran and what you expected, with every address, domain, key and name replaced by the
   placeholders this guide uses (`192.0.2.10`, `lab.example.com`, `sk-local-...`).
 

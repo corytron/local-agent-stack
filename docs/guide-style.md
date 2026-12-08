@@ -41,7 +41,8 @@ chapter's H2 headings under this introduction by itself; do not write one.
   **Steps** (numbered; each step one action; sub-results as a plain paragraph under the step,
   indented four spaces), **Results** (what the reader should now see), optional **Next steps**.
 - Every command the reader types is in a fenced code block, copy-pasteable, one command per
-  line where possible. Placeholders are in angle brackets and explained: `<truenas-ip>`.
+  line where possible, never in inline code (R8). Placeholders are in angle brackets and
+  explained: `<truenas-ip>`.
 - Verification after every major step: what to run and the exact expected output (or the shape
   of it).
 - No marketing, no first person, no "simply", "just", "easy".
@@ -95,14 +96,48 @@ Figures: `<figure markdown><img src="../figures/x.svg"><figcaption>Figure: ...</
   after `&&` or `||`, with no backslash. Never break inside a quoted string; if a command cannot
   be split, shorten it: set a variable on the line before, use a here-document, or put the
   logic in a file in `stack/`.
+- **Never break inside a quoted string** (R10). A `\` continuation inside double quotes, or a
+  newline inside a single-quoted JSON body (`-d '{...}'`), is rewritten, not tolerated: build
+  the value in a variable on the lines before, or send the body with a here-document
+  (`-d @- <<'EOF'`).
 - **No commands for one-line UI fields** (R3). A value the reader would paste into a single-line
   field of a web UI (a TrueNAS Init/Shutdown command, a cron job command, any field that strips
   or changes a pasted newline) is never printed for copying. Give a shell command that sets the
   field through the TrueNAS API (`midclt call <namespace>.create|update ...`), building the value
   so that it copies exactly at any line break (for example a Python here-document that
   concatenates short string literals, one per line), or point the field at a script file. The
-  resulting value may be shown as a `text` block for checking, with a sentence saying it is not
-  for copying.
+  resulting value may be shown for checking in a `check` block (R9).
+- **Nothing a reader copies depends on leading indentation** (R7). PDF viewers often drop
+  leading spaces when text is copied (the PDF positions the indentation rather than printing
+  space characters), so Python with an indented block (`if`, `for`, `def`, `with`, `try`) breaks
+  when pasted. In a Python here-document (`python3 - <<'EOF'`, a `.py` file written with `cat`,
+  a variable run with `python3 -c "$py"`) or a `python3 -c` argument, write flat Python:
+  comprehensions, conditional expressions (`a if c else b`), `assert`, `or` fallbacks, and
+  `print(..., sep=...)`; a parenthesised expression may continue over lines, because its
+  indentation does not matter. The build fails on a line of such Python that ends in `:` (a
+  comment line excepted). A block whose meaning depends on indentation (YAML, Python, a
+  Caddyfile) is a listing of a repository file: quote it with `{{ include }}`, name the file
+  and its path in the release, and tell the reader to copy it from there, not from the PDF.
+- **Blocks for checking** (R9). A block that shows a value to compare against, not to copy (the
+  stored Post Init command, an expected output split into pieces), is fenced as ```` ```check ````
+  (indented with its step like any fence). The build prints it with a dashed rule and the label
+  "For checking, not for copying" above it. Its lines are checked like every other written
+  block (R1, R5, R7). There is no other way to mark a block: only `{{ include }}` blocks are
+  listings.
+- **Inline code never breaks inside a token** (R8). The build keeps every run of non-space
+  characters of an inline code span together, so `llama-swap/config.yaml` prints whole. A
+  command the reader is meant to run is a code block, never inline code. A token too long for
+  its place is a writing problem: `--check-lines` warns on an inline token over 80 characters in
+  prose (88 fit at the deepest nesting at inline code's 8.4 pt, less room for text before it)
+  and over 50 in a table cell (83 mm at 7.8 pt, under half the text width, so the other
+  columns keep room). Move a long command into a code block, and a long path out of a narrow
+  table cell into the text below the table. After printing, the build fails on an inline token
+  with a `-` or `/` that is not printed whole on one line, and on any code past the right
+  margin, naming the chapter, the source line and the page.
+- **Shortened output says so** (R11). When an output sample leaves out part of a line or lines,
+  the sentence before it says so ("the end of the line is shortened here"); a bare `...` is not
+  enough. A prompt the reader types keeps its wording; a long prompt may break over the lines
+  of a `text` block instead of being reworded.
 - **Listings may wrap, only at spaces** (R4). A file quoted with `{{ include }}` may have lines
   longer than a printed line. The build keeps every run of non-space characters together, so a
   break never falls inside a path, flag or URL, and indents the continuation four columns more
@@ -113,7 +148,7 @@ Figures: `<figure markdown><img src="../figures/x.svg"><figcaption>Figure: ...</
   PDF's text and fails on any chapter-written code line that is not on one printed line,
   intact, or that gained a character the source does not have (a soft or non-breaking hyphen,
   a zero-width or no-break space). Do not type such characters in code either: the source check
-  rejects them.
+  rejects them. The same check covers inline code (R8, above).
 
 ## Self-contained
 

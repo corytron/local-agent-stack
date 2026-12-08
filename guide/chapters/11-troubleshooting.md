@@ -71,8 +71,12 @@ can contain request details: review them before you share them, as described in
 
 #### Results
 
-`~/diag-<date>.tar.gz` holds the server diagnostics. Copy it to the workstation with
-`scp truenas_admin@192.0.2.10:diag-*.tar.gz .`.
+`~/diag-<date>.tar.gz` holds the server diagnostics. Copy it to the workstation by running the
+following command on the workstation:
+
+```
+scp 'truenas_admin@192.0.2.10:diag-*.tar.gz' .
+```
 
 !!! warning
     Do not add the output of `docker inspect` or `docker compose config` to the diagnostics: both
@@ -154,13 +158,25 @@ Table: GPU and driver problems
 | A container does not start, with an error that names `NVIDIA_REQUIRE_CUDA` or `cuda>=` | The image needs a newer CUDA version than the driver's 13.0 | Use a tag built on CUDA 12.x or 13.0. Never use llama.cpp `server-cuda13` or llama-swap `unified-cuda13` images |
 | `nvidia-smi` lists processes of a container that should not use the GPU | The image sets `NVIDIA_VISIBLE_DEVICES=all`, and `nvidia` is TrueNAS's default Docker runtime | Set `NVIDIA_VISIBLE_DEVICES: void` in that service's environment |
 | `nvidia-smi` lists `llama-server` processes for `embed` or `rerank` | The CPU-only models created a CUDA context. The stack sets `CUDA_VISIBLE_DEVICES=-1` for them to prevent this; that it does was not verified | Each such context costs about 0.3 GiB of VRAM (estimate). If `coder` no longer fits, open an issue with the `nvidia-smi` output |
-| Persistence mode reads `Disabled` after a restart | The `GPU persistence mode` task is missing, disabled, not set to **When** `Post Init`, or its stored command is damaged | Read `/var/log/gpu.log` (next rows). Then run steps 1 to 6 of [Add the GPU Post Init command](#add-the-gpu-post-init-command): the command creates the task or repairs the existing one |
-| The power limit is back at the default after a restart | The task was created with the default limit, or the task failed before it set the limit | Read `/var/log/gpu.log`. To set a cap, run [Add the GPU Post Init command](#add-the-gpu-post-init-command) again with `W` set to the cap |
-| The stored command contains a space after a hyphen, such as `nvidia-smi - pm 1` or `- pl` (seen in the output of `sudo midclt call initshutdownscript.query`) | The command was typed or pasted into the **Init/Shutdown Scripts** form from a printed guide, and a line break became a space. The damaged command fails at every boot without a message | Run [Add the GPU Post Init command](#add-the-gpu-post-init-command) again: it updates the existing task with the correct command. Do not edit the command in the form |
-| `/var/log/gpu.log` does not exist after a restart | The task did not run: it is missing, disabled or not set to **When** `Post Init`, or it was set up from an earlier release of this guide, which kept no log | Run [Add the GPU Post Init command](#add-the-gpu-post-init-command), restart, and read the log again |
-| The last line of `/var/log/gpu.log` is not `Enabled, <W>.00 W` | The lines above it show which `nvidia-smi` call failed. No `nvidia-smi` output after the date means the driver did not answer within two minutes | Fix the cause the log names; for a driver that does not answer, see the `no devices were found` row. A run that ends without that line is recorded as a failed task |
-| The power limit is right while an app uses the GPU and back at the default after the app stops | Persistence mode is off. A running GPU app keeps the driver initialized, which hides a missing persistence mode | Stop every app that uses the GPU, then check with `nvidia-smi --query-gpu=persistence_mode,power.limit --format=csv`. If persistence mode reads `Disabled`, see the first row of this table |
+| Persistence mode reads `Disabled` after a restart | The `GPU persistence mode` task is missing, disabled, not set to **When** `Post Init`, or its stored command is damaged | Read the task's log (below the table, and the next rows). Then run steps 1 to 6 of [Add the GPU Post Init command](#add-the-gpu-post-init-command): the block creates the task or repairs the existing one |
+| The power limit is back at the default after a restart | The task was created with the default limit, or the task failed before it set the limit | Read the task's log (below the table). To set a cap, run [Add the GPU Post Init command](#add-the-gpu-post-init-command) again with `W` set to the cap |
+| The stored command contains a space after a hyphen, such as `nvidia-smi - pm 1` or `- pl` (step 6 of [Add the GPU Post Init command](#add-the-gpu-post-init-command) prints the stored command) | The command was typed or pasted into the **Init/Shutdown Scripts** form from a printed guide, and a line break became a space. The damaged command fails at every boot without a message | Run [Add the GPU Post Init command](#add-the-gpu-post-init-command) again: it updates the existing task with the correct command. Do not edit the command in the form |
+| `/var/log/gpu.log` does not exist after a restart | The task did not run: it is missing, disabled or not set to **When** `Post Init`, or it was set up from an earlier release of this guide, which kept no log | Run [Add the GPU Post Init command](#add-the-gpu-post-init-command), restart, and read the log again (below the table) |
+| The last line of `/var/log/gpu.log` is not `Enabled, <W>.00 W` | One of the three `nvidia-smi` calls failed or hung. A call that fails leaves its error message in the log. A driver that never answers leaves the date and an error line for each call, such as `NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver`. A call that hangs is stopped after 30 seconds and leaves no line; when every call hangs, nothing follows the date | Fix the cause the log names; for a driver that does not answer or hangs, see the `no devices were found` row. A run that ends without that line is recorded as a failed task |
+| The power limit is right while an app uses the GPU and back at the default after the app stops | Persistence mode is off. A running GPU app keeps the driver initialized, which hides a missing persistence mode | Stop every app that uses the GPU, then check persistence mode and the limit (below the table). If persistence mode reads `Disabled`, see the row `Persistence mode reads Disabled after a restart` |
 | The GPU worked before a TrueNAS update and not after | The update changed the driver, or the setting did not carry over | Run [Check the stack after a TrueNAS update](#check-the-stack-after-a-truenas-update) |
+
+Read the log of the GPU task (the file belongs to `root`):
+
+```
+sudo cat /var/log/gpu.log
+```
+
+Check persistence mode and the power limit while no app uses the GPU:
+
+```
+nvidia-smi --query-gpu=persistence_mode,power.limit --format=csv
+```
 
 !!! caution
     Never replace `/usr/share/truenas/sysext-extensions/nvidia.raw` with another driver build, as
@@ -175,13 +191,31 @@ Table: Model loading and memory
 |---|---|---|
 | `coder` does not load; the `llama-swap` log shows an out-of-memory or allocation error | The weights, the 64K KV cache and the MTP draft do not fit, or another process holds VRAM | See [The model runs out of GPU memory at load](#the-model-runs-out-of-gpu-memory-at-load) |
 | `coder-moe` does not load with an out-of-memory error | Too many expert layers stay on the GPU | Raise `--n-cpu-moe` by 2 (from 16 to 18): on the server with the override copy that the Results of [Tune and record the fast profile](#tune-and-record-the-fast-profile) describe, and for good in `stack/inference/llama-swap/config.yaml` through a pull request. With 14, the model overflowed VRAM in the published measurement |
-| `llama-swap` does not start; its log reports a configuration error | `LLAMA_SWAP_API_KEY` is not set (the configuration refers to it), or `config.yaml` has a YAML error | Check `/mnt/tank/ai/secrets/inference.env`, and that the TrueNAS clone has no local changes (`git status --porcelain`) |
-| The log says the model file cannot be opened | The file is missing from `/mnt/tank/ai/models/gguf/` or its name differs | Compare `ls -l /mnt/tank/ai/models/gguf/` with the `-m` and `--mmproj` lines of the configuration; download the file as in [Download a model file](#download-a-model-file) |
+| `llama-swap` does not start; its log reports a configuration error | `LLAMA_SWAP_API_KEY` is not set (the configuration refers to it), or `config.yaml` has a YAML error | Check `/mnt/tank/ai/secrets/inference.env`, and that the TrueNAS clone has no local changes (below the table) |
+| The log says the model file cannot be opened | The file is missing from `/mnt/tank/ai/models/gguf/` or its name differs | Compare the list of model files (below the table) with the `-m` and `--mmproj` lines of the configuration; download the file as in [Download a model file](#download-a-model-file) |
 | `coder` or `coder-moe` never becomes ready after a release update, and the log shows `failed to load multimodal model` | The model's vision projector file is missing or damaged: the release that added it was applied before the download | Download the projectors as in [Download the new model files of a release](#download-the-new-model-files-of-a-release), then redeploy `ai-inference` |
 | A model never becomes ready, and requests fail after about ten minutes | Loading took longer than `healthCheckTimeout` (600 seconds), or `llama-server` stopped during start-up | Read the `llama-swap` log for the `llama-server` error. A first load from a cold disk cache is the slowest |
 | The first request after a restart takes a minute or more | `llama-swap` loads `coder` from disk at start | Wait. The `/running` command of [Monitor the model server](#monitor-the-model-server) shows `ready` when the model is loaded |
 | A request for `local-coder-moe` takes tens of seconds, and the next request of another client is slow too | The two GPU models share the `llm` group: each switch unloads one and loads the other | Switch profiles for a whole working session, not per request |
-| `llama-swap` restarts under load, and `sudo docker inspect --format '{{.State.OOMKilled}}' llama-swap` prints `true` | The container reached its 32 GiB memory limit. The peak of about 18 to 22 GiB for `coder-moe`, with its vision projector, is an estimate | Lower `--cache-ram` of the model, or raise the limit in `stack/inference/compose.yaml` within the system RAM budget, through a pull request |
+| `llama-swap` restarts under load, and the memory check below the table prints `true` | The container reached its 32 GiB memory limit. The peak of about 18 to 22 GiB for `coder-moe`, with its vision projector, is an estimate | Lower `--cache-ram` of the model, or raise the limit in `stack/inference/compose.yaml` within the system RAM budget, through a pull request |
+
+Check the TrueNAS clone for local changes; the command prints nothing when there are none:
+
+```
+git -C /mnt/tank/ai/stacks/local-agent-stack status --porcelain
+```
+
+List the model files:
+
+```
+ls -l /mnt/tank/ai/models/gguf/
+```
+
+Check whether the kernel stopped `llama-swap` for its memory limit:
+
+```
+sudo docker inspect --format '{{.State.OOMKilled}}' llama-swap
+```
 
 Table: Generation speed
 
@@ -189,9 +223,21 @@ Table: Generation speed
 |---|---|---|
 | Every turn takes as long as the first, and the log shows "Forcing full prompt re-processing" | The harness changed earlier messages, which the model's hybrid layers cannot roll back | See [Every turn re-processes the whole prompt](#every-turn-re-processes-the-whole-prompt) |
 | Requests wait before they start | `coder` runs one slot (`-np 1`); concurrent requests queue | Run at most two to three agents at the same time |
-| Generation of `coder-moe` falls to a few tokens per second after hours | The expert weights in RAM were evicted | Keep `-lm none` in its command, check the ARC cap (`cat /sys/module/zfs/parameters/zfs_arc_max`), and keep the container's memory limit above the experts plus `--cache-ram` |
-| Generation is slower than the benchmark of [Measure the model with bench.sh](#measure-the-model-with-benchsh) | A power limit, the other GPU model, or a second client | Check `nvidia-smi --query-gpu=power.limit,power.default_limit --format=csv`, the `/running` list, and the other clients |
+| Generation of `coder-moe` falls to a few tokens per second after hours | The expert weights in RAM were evicted | Keep `-lm none` in its command, check the ARC cap (below the table), and keep the container's memory limit above the experts plus `--cache-ram` |
+| Generation is slower than the benchmark of [Measure the model with bench.sh](#measure-the-model-with-benchsh) | A power limit, the other GPU model, or a second client | Check the power limit against the default (below the table), the `/running` list, and the other clients |
 | Reranking takes more than ten seconds per question | Reranking 20 chunks on the CPU takes about 3 to 8 seconds (estimate); the CPU backend may not use AMX | Check the CPU backend line ([Monitor the model server](#monitor-the-model-server)). Rerank fewer candidates (`RAG_TOP_K`, set in Open WebUI's **Documents** settings), or move the reranker to the GPU (Appendix B) |
+
+Check the ARC cap; the output is `12884901888` on the reference server:
+
+```
+cat /sys/module/zfs/parameters/zfs_arc_max
+```
+
+Compare the power limit with the card's default:
+
+```
+nvidia-smi --query-gpu=power.limit,power.default_limit --format=csv
+```
 
 Table: Tool calls and chat templates
 
@@ -209,7 +255,7 @@ Table: LiteLLM problems
 | Symptom | Cause | Resolution |
 |---|---|---|
 | `litellm-db` stops on its first start with a permission error on its data directory, and `litellm` never starts | The PostgreSQL entrypoint changes the mode of `PGDATA` to 0700, which the NFSv4 ACL of the **Apps** preset may refuse (not verified); `litellm` waits for a healthy database | While the dataset holds no data, follow [Recreate the litellm-db dataset with the Generic preset](#recreate-the-litellm-db-dataset-with-the-generic-preset) |
-| Every client fails, and `curl -sS https://llm.lab.example.com/health/liveliness` does not print `"I'm alive!"`, while `llama-swap` is healthy | `litellm` or `litellm-db` is down | Read their logs and find the cause in this table. The stack has no fallback route for clients: llama-swap at `https://models.lab.example.com` serves the OpenAI `/v1` routes and the Anthropic `/v1/messages` route itself, but only with `LLAMA_SWAP_API_KEY`, the administrator key, and without per-key model lists, budgets or usage logs. Never give that key to a client; use the host only to check that the models answer, as in step 3 of [Check the chat, models, MCP and search host names](#check-the-chat-models-mcp-and-search-host-names) |
+| Every client fails, and the liveness check below the table does not print `"I'm alive!"`, while `llama-swap` is healthy | `litellm` or `litellm-db` is down | Read their logs and find the cause in this table. The stack has no fallback route for clients: llama-swap at `https://models.lab.example.com` serves the OpenAI `/v1` routes and the Anthropic `/v1/messages` route itself, but only with `LLAMA_SWAP_API_KEY`, the administrator key, and without per-key model lists, budgets or usage logs. Never give that key to a client; use the host only to check that the models answer, as in step 3 of [Check the chat, models, MCP and search host names](#check-the-chat-models-mcp-and-search-host-names) |
 | `coder-moe` loads although nobody asked for it, and `coder` is swapped out | Something calls `GET /health` on LiteLLM | See [LiteLLM health checks swap the GPU model](#litellm-health-checks-swap-the-gpu-model) |
 | Requests fail with HTTP 401 | The key is missing, wrong or deleted | Use a LiteLLM virtual key for the client (`LOCAL_LLM_KEY` on the workstation), never the master key |
 | Requests for one model name fail while others work | The key's model list does not include the name | Add the name to the key, as in [Make the model available to clients](#make-the-model-available-to-clients) |
@@ -222,6 +268,12 @@ Table: LiteLLM problems
 | Requests end after 15 minutes | The request time-out is 900 seconds | Split the task, or shorten the prompt |
 | Claude Code requests fail with "Extra inputs are not permitted" | A newer Claude Code sends request fields the gateway rejects | Set `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`, and pin the Claude Code version you tested |
 | Claude Code requests fail over `output_config` | A Claude Code name routes through an `openai/` model | Keep `local-opus`, `local-sonnet` and `local-haiku` on the `anthropic/` route, as the stack ships them |
+
+The liveness check of LiteLLM, from any client:
+
+```
+curl -sS https://llm.lab.example.com/health/liveliness
+```
 
 ### RAG issues
 
@@ -284,11 +336,17 @@ Table: MCP hub problems
 |---|---|---|
 | The hub answers HTTP 401 | The bearer token is missing or wrong | See [The MCP hub answers 401 or 421](#the-mcp-hub-answers-401-or-421) |
 | The hub answers HTTP 421 | The request's Host header is not `mcp-hub:8096` | See [The MCP hub answers 401 or 421](#the-mcp-hub-answers-401-or-421) |
-| `mcp-hub` is unhealthy | One of `searxng`, `fetch` or `kb` did not start | Run `sudo docker exec mcp-hub mcp-hub-healthcheck`; it prints `unhealthy:` and the failed servers. Read the `mcp-hub` log |
+| `mcp-hub` is unhealthy | One of `searxng`, `fetch` or `kb` did not start | Run the hub's health check (below the table); it prints `unhealthy:` and the failed servers. Read the `mcp-hub` log |
 | The `kb` tools fail with an authentication error | `KB_READER_TOKEN` is empty or wrong | Create the `kb-reader` key in Open WebUI, put it into `web.env`, and redeploy `ai-web` |
 | The `mcp-hub` log shows "Failed to parse JSONRPC message" | The `kb` server prints start-up lines; the image moves them to standard error | None, as long as the health check prints `ok: fetch, kb, searxng` |
 | The `fetch` tool refuses an address | It refuses private, loopback and link-local addresses and honours `robots.txt` | None; this is by design |
 | Installing `ai-web` fails at `mcp-hub` | The image `ghcr.io/corytron/local-agent-stack-mcp-hub` could not be pulled, and building it from `stack/web/mcp-hub/` on TrueNAS failed (that build was not tested on TrueNAS) | Read `/var/log/app_lifecycle.log` for the pull or build error, then follow [Build or pull the MCP hub image](#build-or-pull-the-mcp-hub-image) |
+
+The hub's health check:
+
+```
+sudo docker exec mcp-hub mcp-hub-healthcheck
+```
 
 ### Image and memory issues
 
@@ -305,7 +363,7 @@ Table: Image problems
 | A request with an image fails with `image input is not supported - hint: if this is unexpected, you may need to provide the mmproj` | The model runs without its vision projector: the configuration in use has no `--mmproj` line, for example an override copy made from a release before 1.2, such as the `coder` fallback of Chapter 4 | Check the model as in [Check the vision projector](#check-the-vision-projector). Refresh the override copy from the current release (step 8 of [Update the clones](#update-the-clones)) and redeploy `ai-inference` |
 | `coder` or `coder-moe` never becomes ready, and the `llama-swap` log shows `failed to load multimodal model` | The projector file is missing or damaged | Check the files with `sha256sum -c` and download a missing or failed one again with `dl coder-mmproj` or `dl coder-moe-mmproj` ([Verify the model files](#verify-the-model-files), step 4), then redeploy `ai-inference` |
 | An answer about an image takes tens of seconds to start | The projector encodes each image on the CPU: about 11 seconds on `coder` (estimate), more for a large image, which can take up to 4,096 tokens. `coder-moe` encodes with 8 threads instead of 16, so about twice as long | Send smaller images, or a screenshot of the relevant part. In Open WebUI, **Admin Panel** > **Settings** > **Documents** > **Image Compression Width** and **Image Compression Height** shrink images in the browser before the upload. A lower `--image-max-tokens` in `stack/inference/llama-swap/config.yaml`, through a pull request, caps the tokens per image at some loss of detail |
-| Generation of `coder`, embeddings or reranking became slower after the update to release 1.2 | `coder` runs with `-t 16` CPU threads, for the image encoder (it ran with `-t 4`). Idle OpenMP threads of llama.cpp wait actively before they sleep, so they take CPU time while the model generates; the effect was not measured | Measure with `tools/bench.sh --mode server` ([Measure the model with bench.sh](#measure-the-model-with-benchsh)) and watch `top` during a long answer. If 16 threads cost speed, change `coder` back to `-t 4` (images about four times slower, estimate) or add `OMP_WAIT_POLICY=PASSIVE` to `coder`'s environment, through a pull request, and report the measurement in an issue |
+| Generation of `coder`, embeddings or reranking became slower after the update to release 1.2 | `coder` runs with `-t 16` CPU threads, for the image encoder (it ran with `-t 4`). Idle OpenMP threads of llama.cpp wait actively before they sleep, so they take CPU time while the model generates; the effect was not measured | Measure as in [Measure the model with bench.sh](#measure-the-model-with-benchsh) and watch `top` during a long answer. If 16 threads cost speed, change `coder` back to `-t 4` (images about four times slower, estimate) or add `OMP_WAIT_POLICY=PASSIVE` to `coder`'s environment, through a pull request, and report the measurement in an issue |
 | `coder` misreads the text in an image again and again: the answer of [Check the vision projector](#check-the-vision-projector) is close to `MAPLE 74` but not exact, or `format-011` fails in every run | Not verified for this release: that the Q8_0 projector reads as well with the 3.5-bit GSQ-RCO quantization of the model as with the original. IST-DASLab, which made the model file, publishes its own projector, `mmproj-Qwen3.8-27B-BF16.gguf` (0.93 GB) in `ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF`, which its model card says was verified with those quantizations | Report it to the project as an issue, with the answers and the results file of [Run the vision evaluation](#run-the-vision-evaluation). The BF16 projector is the project's fallback; a release that switches to it pins it in `stack/inference/models.tsv` and `models.sha256`, and you download it as in [Download the new model files of a release](#download-the-new-model-files-of-a-release) |
 | The `llama-swap` log warns that Qwen-VL models require at minimum 1024 image tokens to function correctly on grounding tasks | The projector file sets no minimum image size | None; the warning is expected. The stack does not use grounding (boxes around objects in an image) |
 | OpenCode tells the model that it cannot read an attached image | The model's `capabilities.input` in `opencode.jsonc` lacks `"image"`, for example in an edited copy | Keep `"input": ["text", "image"]` for `local-coder`, `local-fast` and `local-coder-moe`, as the release ships them |
@@ -328,9 +386,10 @@ and the ports of the TrueNAS web interface, and changes nothing
 ([Run the port inventory](#run-the-port-inventory)). The section
 **Ports the stack needs on this server** holds one verdict for each of `80/tcp`, `443/tcp` and
 `443/udp`. When a port is used by something other than the edge app, or cannot be checked, the
-last line reads `Result: <n> of 3 ports the stack needs is in use by something else or could not
-be checked (exit 1).` (`are` for more than one port), and the exit code is `1`. The tables above
-the verdicts show the process, container and TrueNAS app behind each port.
+last line reads "Result: *n* of 3 ports the stack needs is in use by something else or could
+not be checked (exit 1).", with "are" in place of "is" for more than one port, and the exit
+code is `1`. The tables above the verdicts show the process, container and TrueNAS app behind
+each port.
 
 Table: Port inventory verdicts
 
@@ -340,13 +399,21 @@ Table: Port inventory verdicts
 | `ours: container caddy (app ai-edge)` | The stack's edge app holds the port | Nothing; this is the state after Chapter 5 |
 | `used by the TrueNAS web interface` | The web interface uses port 80 or 443. The **Notes** section repeats where to change it | Give it other ports as in [Change the web interface ports](#change-the-web-interface-ports), then run the inventory again. Then use the new HTTPS port in `deploy.py`'s `uri` ([Create the connection settings](#create-the-connection-settings)) |
 | `used by container <name> (app <app>)` | Another TrueNAS app publishes the port | Stop that app in **Apps** > **Installed**, or give it other ports in its settings, then run the inventory again |
-| `used by container <name> (not a TrueNAS app)` | A container that was started outside the TrueNAS apps, for example with `docker run`, publishes the port | Stop it with `sudo docker stop <name>` and remove it, or start it again with another port |
+| `used by container <name> (not a TrueNAS app)` | A container that was started outside the TrueNAS apps, for example with `docker run`, publishes the port | Stop and remove it (below the table), or start it again with another port |
 | `used by <process>`, for example `used by lighttpd` | A program on the server itself listens on the port | Stop that program, or the TrueNAS service it belongs to in **System** > **Services**, or move it to another port; then run the inventory again |
 | `used by a kernel socket (no process)` | A kernel service listens on the port, so `ss` names no process | Find the TrueNAS service that uses the port in **System** > **Services** and change its port |
 | `used by docker-proxy (a port published by a container)` | Docker publishes the port, but the container could not be named, because `docker ps` could not be read | Run the inventory again with `sudo`, without `--no-sudo` |
 | `used by a process whose name needs sudo` | The script ran without `sudo`, so `ss` does not name other users' processes; the **Notes** section says why | Run the inventory again, and give the `truenas_admin` password when `sudo` asks for it |
 | `unknown (ss could not be run)` | `ss` is missing or failed, so a free port cannot be told from a used one | Read the reason under **Listening sockets (ss -Hltunp)** in the output |
 | `used by ...; also container caddy (app ai-edge)` | Something else holds the port next to the edge app | Act on the part after `used by`, as in the rows above |
+
+Stop and remove a container that was started outside the TrueNAS apps, with its name from the
+verdict in place of `<name>`:
+
+```
+sudo docker stop <name>
+sudo docker rm <name>
+```
 
 ### Edge app issues
 
@@ -360,7 +427,7 @@ Table: Certificate problems
 | `caddy` stops with `File to import not found: dns-<name>` | `DNS_PROVIDER` is not one of `cloudflare`, `route53`, `digitalocean`, `porkbun`, `namecheap`, `duckdns`, `desec` and `ovh` | Correct `DNS_PROVIDER` in `edge.env` and redeploy `ai-edge` |
 | `caddy` does not start and reports the Cloudflare token | `DNS_PROVIDER_TOKEN` still holds the placeholder; the module checks the token's shape | Put the real token into `edge.env` |
 | Issuance fails with `expected 1 zone, got 0` or `timed out waiting for record to fully propagate` | Local DNS answers for your domain and hides the public zone (split-horizon DNS), or the router redirects the server's DNS queries to itself: on a UniFi gateway, a Content Filter or Ad Blocking policy that covers the TrueNAS server | See [Certificates are not issued](#certificates-are-not-issued) |
-| `sudo docker exec caddy nslookup chat.lab.example.com 1.1.1.1` shows `192.0.2.10` instead of `NXDOMAIN` | The gateway answers the DNS queries that the server sends to public resolvers, Caddy's included: a UniFi Content Filter or Ad Blocking policy covers the TrueNAS server. Renewals fail with `timed out waiting for record to fully propagate`, without any other sign until the certificate expires | Take the server out of every such policy, as in [Keep the server out of DNS redirection](#keep-the-server-out-of-dns-redirection), then run the command again |
+| The redirection test in step 2 of [Certificates are not issued](#certificates-are-not-issued) shows `192.0.2.10` instead of `NXDOMAIN` | The gateway answers the DNS queries that the server sends to public resolvers, Caddy's included: a UniFi Content Filter or Ad Blocking policy covers the TrueNAS server. Renewals fail with `timed out waiting for record to fully propagate`, without any other sign until the certificate expires | Take the server out of every such policy, as in [Keep the server out of DNS redirection](#keep-the-server-out-of-dns-redirection), then run the command again |
 | Issuance fails with an authentication or permission error from the DNS provider | The token lacks a permission or the zone | See [Certificates are not issued](#certificates-are-not-issued) |
 | Browsers report an untrusted certificate whose issuer contains "STAGING" | `ACME_CA` still points to Let's Encrypt's staging service | Remove the `ACME_CA` line from `edge.env` and redeploy `ai-edge`; Caddy then obtains a production certificate |
 | Issuance fails with a rate-limit error | Too many failed attempts against the production service | Set the staging `ACME_CA` until issuance works, then remove it |
@@ -372,15 +439,33 @@ Table: Name resolution and connection problems
 
 | Symptom | Cause | Resolution |
 |---|---|---|
-| A lab name does not resolve on any client, and `dig +short @192.0.2.1 chat.lab.example.com A` prints nothing | The local DNS server has no record for it | Add a record for each of `chat`, `llm`, `models`, `mcp` and `search` under your domain, pointing to `192.0.2.10`: on a UniFi gateway, one **Host (A)** record per name, because UniFi does not accept `*.lab.example.com` ([Add the host names to local DNS](#add-the-host-names-to-local-dns)) |
-| `dig +short @192.0.2.1 chat.lab.example.com A` prints `192.0.2.10`, but `getent hosts chat.lab.example.com` prints nothing or another address | The client asks another DNS server: one entered on its network or adapter, a VPN's own DNS server, or an IPv6 DNS server that the network hands out | List the client's DNS servers and flush its cache as in [Check name resolution from each client](#check-name-resolution-from-each-client); on UniFi, return the network's **DNS Server** to its default ([Check the DNS server of each network](#check-the-dns-server-of-each-network)). A client that must keep another DNS server uses the hosts file ([Other DNS servers and the hosts file](#other-dns-servers-and-the-hosts-file)) |
+| A lab name does not resolve on any client, and the local DNS query below the table prints nothing | The local DNS server has no record for it | Add a record for each of `chat`, `llm`, `models`, `mcp` and `search` under your domain, pointing to `192.0.2.10`: on a UniFi gateway, one **Host (A)** record per name, because UniFi does not accept `*.lab.example.com` ([Add the host names to local DNS](#add-the-host-names-to-local-dns)) |
+| The local DNS query below the table prints `192.0.2.10`, but the client's own lookup prints nothing or another address | The client asks another DNS server: one entered on its network or adapter, a VPN's own DNS server, or an IPv6 DNS server that the network hands out | List the client's DNS servers and flush its cache as in [Check name resolution from each client](#check-name-resolution-from-each-client); on UniFi, return the network's **DNS Server** to its default ([Check the DNS server of each network](#check-the-dns-server-of-each-network)). A client that must keep another DNS server uses the hosts file ([Other DNS servers and the hosts file](#other-dns-servers-and-the-hosts-file)) |
 | Command-line tools reach the lab names, but a browser reports that the site cannot be found | The browser sends its DNS queries over HTTPS to a public service without falling back to the system resolver: Chrome or Edge with a chosen provider, or Firefox in a mode without fallback. The public zone has no lab records | [Check the secure DNS setting of each browser](#check-the-secure-dns-setting-of-each-browser): the current service provider in Chrome and Edge, or `lab.example.com` under **Manage exceptions** in Firefox |
 | A browser or a public resolver gets a public address for a lab name | A wildcard record of the public zone, such as `*.example.com`, answers for names below the lab domain | Remove the wildcard, or add a marker TXT record at the lab domain, as in [Check the public zone](#check-the-public-zone) |
 | The lab names resolve only some of the time | Reported, not verified: **Encrypted DNS** on the UniFi gateway, or a public failover DNS server under **DNS Assistance** of a WiFi network | Test with **Encrypted DNS** off (**Settings** > **CyberSecure**), and leave **DNS Assistance** at its default, without public failover servers |
-| A client on another network (VLAN) resolves the lab names but cannot connect: the browser times out, and `curl -sS https://chat.lab.example.com` reports a timeout rather than a closed connection | The gateway's firewall blocks traffic from that network to the server: with the Zone-Based Firewall of UniFi Network, the zones of the two networks may not allow it. Resolving a name does not mean reaching the server | Allow the client's network to reach `192.0.2.10` on port 443 (TCP, and UDP for HTTP/3) in the gateway's firewall, and check that the network is inside `EDGE_ALLOWED_CIDRS` ([LAN-only access guard](#lan-only-access-guard)) |
+| A client on another network (VLAN) resolves the lab names but cannot connect: the browser times out, and the connection test below the table reports a timeout rather than a closed connection | The gateway's firewall blocks traffic from that network to the server: with the Zone-Based Firewall of UniFi Network, the zones of the two networks may not allow it. Resolving a name does not mean reaching the server | Allow the client's network to reach `192.0.2.10` on port 443 (TCP, and UDP for HTTP/3) in the gateway's firewall, and check that the network is inside `EDGE_ALLOWED_CIDRS` ([LAN-only access guard](#lan-only-access-guard)) |
 | The connection is closed without any HTTP answer | The client's address is outside `EDGE_ALLOWED_CIDRS` (by default the private ranges), or the name is not one of the five lab names | Set `EDGE_ALLOWED_CIDRS` in `edge.env` to your LAN, for example `192.0.2.0/24`, and redeploy `ai-edge`; use the five names only |
 | `ai-edge` does not start because ports 80 or 443 are in use | The TrueNAS web interface, another app or a program on the server holds the port | Run the port inventory ([Run the port inventory](#run-the-port-inventory)) and act on each `used by` line, as in [Port inventory issues](#port-inventory-issues) |
 | Long answers stop after five minutes in Claude Code | Claude Code gives up after 300 seconds without data | LiteLLM's keep-alive comments every 30 seconds prevent this; check that `sse_keepalive_ping_interval_seconds: 30` is in `stack/inference/litellm/config.yaml` of the running release |
+
+Ask the local DNS server, `192.0.2.1` in this guide's examples, for a lab name:
+
+```
+dig +short @192.0.2.1 chat.lab.example.com A
+```
+
+Look the name up the way the client's programs do:
+
+```
+getent hosts chat.lab.example.com
+```
+
+Test the connection from the client:
+
+```
+curl -sS https://chat.lab.example.com
+```
 
 ### Workstation issues
 
@@ -389,11 +474,24 @@ Table: OpenCode and the endpoint
 | Symptom | Cause | Resolution |
 |---|---|---|
 | `opencode: command not found` | The shell profile block is not loaded yet | Open a new terminal. If the problem stays, check that `~/.bashrc` (or `~/.zshrc`) holds the block that starts with `# >>> local-agent-stack` |
-| OpenCode cannot reach `https://llm.<domain>` | `LAB_DOMAIN` is unset or still the placeholder | Check `echo $LAB_DOMAIN`, then edit `~/.config/local-agent-stack/client.env` and open a new terminal |
-| OpenCode gets HTTP 401 | `LOCAL_LLM_KEY` is the placeholder or wrong | Put your LiteLLM virtual key into `client.env`; test it with `curl -s -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") https://llm.$LAB_DOMAIN/v1/models` |
-| `opencode models` lists no `local/` model | OpenCode cannot reach the gateway, or the key allows none of the names | Run the `curl` test above; it lists the names the key allows |
+| OpenCode cannot reach `https://llm.<domain>` | `LAB_DOMAIN` is unset or still the placeholder | Print `LAB_DOMAIN` (below the table), then edit `~/.config/local-agent-stack/client.env` and open a new terminal |
+| OpenCode gets HTTP 401 | `LOCAL_LLM_KEY` is the placeholder or wrong | Put your LiteLLM virtual key into `client.env`, open a new terminal, and test the key (below the table) |
+| `opencode models` lists no `local/` model | OpenCode cannot reach the gateway, or the key allows none of the names | Test the key (below the table); the test lists the names the key allows |
 | Requests overflow the 64K window, or compaction never starts | The model's context is not declared | Keep `limit.context` at 65536 in `opencode.jsonc`, as the stack ships it |
 | OpenCode warns about a second configuration file | An `opencode.json` sits next to the linked `opencode.jsonc` | Run `clients/install.sh` again; it moves the file aside |
+
+Print the lab domain that the shell profile set:
+
+```
+echo "$LAB_DOMAIN"
+```
+
+Test the key; the output lists the model names that the key allows:
+
+```
+curl -s -H @<(printf 'Authorization: Bearer %s\n' "$LOCAL_LLM_KEY") \
+    "https://llm.$LAB_DOMAIN/v1/models"
+```
 
 Table: TLS trust on clients
 
@@ -401,8 +499,20 @@ Table: TLS trust on clients
 |---|---|---|
 | Certificate errors name an issuer with "STAGING" | Caddy still uses Let's Encrypt staging | Remove `ACME_CA` from `edge.env` and redeploy `ai-edge` |
 | Certificate errors with the internal CA of Appendix D | The client does not trust the Caddy root | Install the root and set `NODE_EXTRA_CA_CERTS`, as in [Certificates from the internal CA](#certificates-from-the-internal-ca) |
-| The browser trusts the site, but a command-line tool does not | Node.js and Python tools can use their own trust store | Set `NODE_EXTRA_CA_CERTS` for Node.js tools such as Claude Code, `REQUESTS_CA_BUNDLE` for Python `requests`, and run `tools/smoke.py --cafile <root.crt>` |
-| The certificate names another host | The name is not under your lab domain, or it resolves to another server | Use the five lab names; check the address with `getent hosts` |
+| The browser trusts the site, but a command-line tool does not | Node.js and Python tools can use their own trust store | Set `NODE_EXTRA_CA_CERTS` for Node.js tools such as Claude Code, `REQUESTS_CA_BUNDLE` for Python `requests`, and give the root to `smoke.py` (below the table) |
+| The certificate names another host | The name is not under your lab domain, or it resolves to another server | Use the five lab names; check the address (below the table) |
+
+Run the end-to-end checks with the root certificate, its path in place of `<root.crt>`:
+
+```
+python3 tools/smoke.py --cafile <root.crt>
+```
+
+Check the address of a lab name:
+
+```
+getent hosts chat.lab.example.com
+```
 
 Table: MCP tools and the SSH tool
 
@@ -411,9 +521,23 @@ Table: MCP tools and the SSH tool
 | `opencode mcp list` shows `searxng`, `fetch` or `kb` as failed | `MCP_HUB_TOKEN` in `client.env` differs from `web.env`, or the hub is unhealthy | Copy the value from `/mnt/tank/ai/secrets/web.env` into `client.env`; check the hub as in [The MCP hub answers 401 or 421](#the-mcp-hub-answers-401-or-421) |
 | `opencode mcp list` shows `ssh` as disabled | The SSH tool is off until you enable it in a project | Write its policy file and enable it as in [Enable the SSH tool in a project](#enable-the-ssh-tool-in-a-project) |
 | `ssh-mcp-stdio: ... not found; run clients/install.sh (needs Node.js 20.6 or newer)` | ssh-mcp is not installed | Install Node.js 20.6 or later and npm, then run `clients/install.sh` again |
-| ssh-mcp refuses to start | Its policy file is readable by others, or its directory is | `chmod 600` the file and `chmod 700` its directory (`~/.config/ssh-mcp/`, or `~/Library/Application Support/ssh-mcp/` on macOS) |
+| ssh-mcp refuses to start | Its policy file is readable by others, or its directory is | Restrict the file and its directory (below the table) |
 | Every SSH call to a host is refused | The host has no profile, or its key is not pinned; the launcher runs ssh-mcp in strict host-key mode | Add the profile and pin the host key, as in [Pin the host key and edit the policy](#pin-the-host-key-and-edit-the-policy) |
 | Destructive commands are refused without a question | The policy refuses them unless the profile asks for approval | Set `approvalPolicy = "ask-destructive"` on the profile, and approve each command in OpenCode |
+
+Restrict the SSH policy file and its directory:
+
+```
+chmod 700 ~/.config/ssh-mcp
+chmod 600 ~/.config/ssh-mcp/config.toml
+```
+
+On macOS, the directory is `ssh-mcp` in `~/Library/Application Support`:
+
+```
+chmod 700 ~/Library/Application\ Support/ssh-mcp
+chmod 600 ~/Library/Application\ Support/ssh-mcp/config.toml
+```
 
 Table: Claude Code through the gateway
 
@@ -430,15 +554,15 @@ Table: deploy.py problems
 
 | Symptom | Cause | Resolution |
 |---|---|---|
-| `truenas_api_client is not installed in this Python` | `deploy.py` runs with another Python than the virtual environment | Run it with `~/.local/share/local-agent-stack/deploy-venv/bin/python` |
+| `truenas_api_client is not installed in this Python` | `deploy.py` runs with another Python than the virtual environment | Run it with the Python of the virtual environment (below the table) |
 | `... truenas.toml does not exist: write it as tools/deploy.py's docstring shows (mode 0600)` | The connection settings are missing | Create them as in [Create the connection settings](#create-the-connection-settings) |
 | `uri must start with wss://` | The address uses `ws://` or `https://` | Use `wss://192.0.2.10:<ui-https-port>/api/current`, for example `wss://192.0.2.10:444/api/current`; TrueNAS revokes a key sent over plain HTTP or `ws://` |
 | `cannot connect to the NAS:` followed by `Connection refused` and `(uri ...: its port must be the TrueNAS web interface's HTTPS port, System > General Settings > GUI)` | The port in `uri` is not the HTTPS port of the TrueNAS web interface: `uri` was copied from an example, or the web interface's port changed | Read **HTTPS port (ui_httpsport)** from the port inventory ([Run the port inventory](#run-the-port-inventory)) and set `uri` in `~/.config/local-agent-stack/truenas.toml` to `wss://192.0.2.10:<ui-https-port>/api/current`. After a port change, save the certificate again, as in [Create the connection settings](#create-the-connection-settings) |
-| `API key file ... is readable by others` or `belongs to another user` | The key file's mode or owner | `chmod 600` the file; keep it in your own home directory |
+| `API key file ... is readable by others` or `belongs to another user` | The key file's mode or owner | Restrict the file (below the table); keep it in your own home directory |
 | `login as deploy-read failed` | The key is wrong or was revoked; TrueNAS revokes a key that was sent unencrypted | Create a new key, as in [Create the API keys and store them on the workstation](#create-the-api-keys-and-store-them-on-the-workstation) |
 | `cannot connect to the NAS:` followed by a certificate error | `truenas-ca.pem` is not the certificate the web interface presents, or the certificate does not name the address in `uri` | Repeat [Create the connection settings](#create-the-connection-settings). If the certificate names only a host name, set `uri` to that name and make it resolve to `192.0.2.10`; or run `deploy.py --local` on TrueNAS, which needs no certificate |
 | `the NAS reports TrueNAS '...', deploy/truenas.toml says '...'` | TrueNAS was updated | Read the release notes for API changes, then set `truenas_version` in your desired-state file |
-| `note: files not compared: tag ... is not in this clone (git fetch --tags)`, and the same for the images | The clone lacks the release tag | Run `git -C ~/local-agent-stack fetch --tags` |
+| `note: files not compared: tag ... is not in this clone (git fetch --tags)`, and the same for the images | The clone lacks the release tag | Fetch the tags (below the table) |
 | `note: images not compared: cannot run docker: ...` or `docker compose config failed` | The Docker CLI with the Compose plugin is missing on the machine that runs `deploy.py` | Install it as in steps 1 to 4 of [Install the TrueNAS API client on the workstation](#install-the-truenas-api-client-on-the-workstation). Without it, `plan` and `drift` never see an image update; the YAML, the hashes and the app states are still compared |
 | `note: env file not compared: cannot read ~/.config/local-agent-stack/secrets/<stack>.env` | Your copy of the environment file is missing, or `env_dir` names another folder | Restore the copy from the server's file, or correct `env_dir` in your desired-state file |
 | `note: env file not compared: env_dir is not set in the desired state` | Your desired-state file has no `env_dir` line | Add `env_dir = "~/.config/local-agent-stack/secrets"`, as in [Create your desired-state file](#create-your-desired-state-file) |
@@ -455,6 +579,26 @@ Table: deploy.py problems
 | `apply` reports `<app>: FAILED: <app>: DEPLOYING after the change (waited up to 600 s)` | The app takes longer to start than `--timeout`, for example while Compose builds the MCP hub image | Wait until the app runs, then run `plan`; next time pass `--timeout 1200` |
 | `plan` reports `none`, but the containers run an old configuration | An override file or its copy changed, or the MCP hub image was rebuilt; `deploy.py` does not detect these changes | Redeploy the app by hand, as in [Redeploy one app](#redeploy-one-app) |
 
+Run `deploy.py` with the Python of its virtual environment, with the command and options you
+meant to run in place of `<command>`:
+
+```
+~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
+    --file ~/.config/local-agent-stack/desired.toml <command>
+```
+
+Make an API key file readable only by you, with its path in place of `<key-file>`:
+
+```
+chmod 600 <key-file>
+```
+
+Fetch the release tags into the clone:
+
+```
+git -C ~/local-agent-stack fetch --tags
+```
+
 ### Evaluation issues
 
 [Act on failed evaluation cases](#act-on-failed-evaluation-cases) in Chapter 9 lists the reasons
@@ -464,12 +608,12 @@ Table: Evaluation problems
 
 | Symptom | Cause | Resolution |
 |---|---|---|
-| `eval.py run` ends with `run aborted, no results written:` and a reason | The gateway refused the key, or could not be reached | See [Act on failed evaluation cases](#act-on-failed-evaluation-cases); run `python3 tools/smoke.py` |
+| `eval.py run` ends with `run aborted, no results written:` and a reason | The gateway refused the key, or could not be reached | See [Act on failed evaluation cases](#act-on-failed-evaluation-cases); run the end-to-end checks (below the table) |
 | `compare` ends with `gate: FAIL` | A suite's pass rate or the median speed dropped by more than `evals/gate.toml` allows | Read the `newly failing:` lines and their reasons. Run the full set again before you act on a single case, as [Regression gate rules](#regression-gate-rules) explains |
 | `tools` cases fail with `the text holds a tool call` | The model wrote the call into its text | See [Tool calls fail or loop](#tool-calls-fail-or-loop) |
 | The `tok/s` row fails, but `bench.sh` shows the usual speeds | Another client used the GPU during the run, or a model swap was measured | Run the evaluation again while no agent or Open WebUI user works |
 | `verify --current` prints `FAIL no results file in evals/results/ for configuration <hash>` | No evaluation was run since the configuration changed, or the clone is not at the configuration that the server runs | Check out the tag or branch that the server runs, then run the evaluation ([Check the configuration checksum](#check-the-configuration-checksum)) |
-| `eval.py suites` prints `FAIL` for a suite | A file under `evals/` was changed in the clone | Restore it with `git -C ~/local-agent-stack checkout -- evals/suites evals/sets.toml evals/rag-docs evals/images` |
+| `eval.py suites` prints `FAIL` for a suite | A file under `evals/` was changed in the clone | Restore the files (below the table) |
 | `format-011` fails or ends with `error` in the `vision` set | The model misread the image, or `coder` runs without its vision projector | See the `format-011` rows of [Act on failed evaluation cases](#act-on-failed-evaluation-cases) |
 | `--rag-source openwebui` aborts with `HTTP 401 from Open WebUI` or `HTTP 403 from Open WebUI` | `EVAL_KB_KEY` is wrong, or the `kb-reader` user cannot read the knowledge base | Repeat step 3 of [Evaluate retrieval through Open WebUI](#evaluate-retrieval-through-open-webui) |
 | `tools-005` and `tools-006` fail with `expected 2 call(s) ..., got 1`, while the other `tools` cases pass | The model made one call where two were expected, or LiteLLM does not pass `parallel_tool_calls` on to llama-server (assumed, not verified) | If `tools-015`, the parallel case of the Anthropic route, passes, report the two failures to the project as an issue. Otherwise see step 5 of [Tool calls fail or loop](#tool-calls-fail-or-loop) |
@@ -477,6 +621,20 @@ Table: Evaluation problems
 | Two runs with the same `--seed` and `--temperature` differ | LiteLLM does not pass `seed` on, or llama-server does not apply it (assumed, not verified) | Treat the runs as unseeded: run the full set again before you act on a single case, and report it as an issue |
 | The results file has no `server_tokens_per_s` | LiteLLM does not pass llama-server's `timings` through (assumed, not verified) | None; the gate uses the speed that `eval.py` measures itself |
 | A run fails in a way that this table and Chapter 9 do not describe | `eval.py` has not yet been run against a deployed stack (see the note in [Evaluation suites](#evaluation-suites)) | Report it to the project as an issue, with the output of the run and the results file, which holds no key, prompt or answer |
+
+Run the end-to-end checks:
+
+```
+cd ~/local-agent-stack
+python3 tools/smoke.py
+```
+
+Restore the evaluation files of the release:
+
+```
+git -C ~/local-agent-stack checkout -- \
+    evals/suites evals/sets.toml evals/rag-docs evals/images
+```
 
 ## Common problems and solutions
 
@@ -605,7 +763,10 @@ and parser problems add malformed calls. Check the causes in this order.
           sudo tee /mnt/tank/ai/appdata/llama-swap/config.yaml > /dev/null
 
     If a fallback copy is already in place, change that copy instead:
-    `sudo sed -i 's/^captureBuffer: 0$/captureBuffer: 5/' /mnt/tank/ai/appdata/llama-swap/config.yaml`.
+
+        sudo sed -i 's/^captureBuffer: 0$/captureBuffer: 5/' \
+            /mnt/tank/ai/appdata/llama-swap/config.yaml
+
     Complete the remaining steps of that task, or redeploy `ai-inference` if the override is
     already listed. The captured bodies hold prompts and answers: when you have what you need,
     set the value back to `0` in the copy, or return to the release's configuration as the
@@ -645,9 +806,10 @@ swapping.
 
 4. Verify that `coder` is loaded:
 
-        sudo docker exec llama-swap \
-            sh -c 'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
-          curl -fsS -H @- http://127.0.0.1:8080/running'
+        sudo docker exec -i llama-swap sh <<'EOF'
+        printf 'Authorization: Bearer %s\n' "$LLAMA_SWAP_API_KEY" |
+            curl -fsS -H @- http://127.0.0.1:8080/running
+        EOF
 
     The list shows `coder`, `embed` and `rerank`.
 
@@ -821,8 +983,10 @@ covers the server, answers in place of the public resolvers.
    [Copy the environment files to TrueNAS](#copy-the-environment-files-to-truenas), and delete the
    old token.
 
-4. While you test, set `ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory` in
-   `edge.env`, which avoids the production rate limits.
+4. While you test, set the following line in `edge.env`, which avoids the production rate
+   limits:
+
+        ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory
 
 5. Redeploy `ai-edge`:
 
@@ -942,9 +1106,12 @@ environment, so the key never appears on a command line.
 
 1. Start the sync:
 
-        sudo docker exec oikb python -c "import os, urllib.request as u; \
-        u.urlopen(u.Request('http://127.0.0.1:8080/sync/rag-docs', method='POST', \
-        headers={'Authorization': 'Bearer ' + os.environ['OIKB_API_KEY']}))"
+        sudo docker exec -i oikb python - <<'EOF'
+        import os, urllib.request as u
+        k = os.environ['OIKB_API_KEY']
+        url = 'http://127.0.0.1:8080/sync/rag-docs'
+        u.urlopen(u.Request(url, method='POST', headers={'Authorization': 'Bearer ' + k}))
+        EOF
 
     The command returns without output. An `HTTP Error 401` means that the key in the request does
     not match `OIKB_API_KEY`.

@@ -288,9 +288,14 @@ Admin), because TrueNAS 25.10 has no smaller predefined role that can write apps
 
 #### Prerequisites
 
-- An Ubuntu workstation (`c4dev`) with Python 3.11 or later (`python3 --version`) and `git`
-  (`git --version`), which the clone of Chapter 3 already needed. Chapter 2 lists the rest of the
-  workstation's software ([Workstation requirements](#workstation-requirements)).
+- An Ubuntu workstation (`c4dev`) with Python 3.11 or later and `git`, which the clone of
+  Chapter 3 already needed. Check both with:
+
+        python3 --version
+        git --version
+
+    Chapter 2 lists the rest of the workstation's software
+    ([Workstation requirements](#workstation-requirements)).
 - The key files `~/.config/local-agent-stack/truenas-read.key` and `truenas-apply.key`, from
   [Create the API keys and store them on the workstation](#create-the-api-keys-and-store-them-on-the-workstation).
 
@@ -303,8 +308,12 @@ Python.
 `deploy.py` also runs `docker compose config --images` on the workstation to read the release's
 images, so the workstation needs the Docker command-line client with the Compose plugin. It needs
 no Docker daemon: install only the packages `docker-ce-cli` and `docker-compose-plugin` from
-Docker's apt repository, not `docker-ce`, which is the daemon. If `docker compose version` already
-works on the workstation, skip steps 1 to 4.
+Docker's apt repository, not `docker-ce`, which is the daemon. If the following command already
+works on the workstation, skip steps 1 to 4:
+
+```
+docker compose version
+```
 
 #### Steps
 
@@ -342,7 +351,9 @@ works on the workstation, skip steps 1 to 4.
         python3 -m venv ~/.local/share/local-agent-stack/deploy-venv
 
     If the command reports that `ensurepip` is not available, install the `python3-venv` package
-    with `sudo apt install python3-venv` and repeat the command.
+    and repeat the command:
+
+        sudo apt install python3-venv
 
 6. Install the client:
 
@@ -453,9 +464,12 @@ at this release:
 
         release = "v1.0"
 
-3. Check `truenas_version` against the server's version: `midclt call system.version` in
-   **System** > **Shell** prints for example `TrueNAS-25.10.8`, and the file holds `25.10.8`. Keep
-   `stacks_dir` and `secrets_dir` unless you placed the clone or the secrets elsewhere.
+3. Check `truenas_version` against the server's version. In **System** > **Shell**, run:
+
+        midclt call system.version
+
+    The output is for example `TrueNAS-25.10.8`, and the file holds `25.10.8`. Keep `stacks_dir`
+    and `secrets_dir` unless you placed the clone or the secrets elsewhere.
 
 4. Keep `env_dir`. It names the folder of your copies of the environment files, which Chapter 3
    created; `deploy.py` computes each app's `env` hash from `<env_dir>/<stack>.env`. Without the
@@ -528,12 +542,13 @@ and their override files, and passes `validate`.
         ai-web: state RUNNING, YAML matches, files not recorded, env not recorded, images match
         ai-edge: state RUNNING, YAML matches, files not recorded, env not recorded, images match
 
-    The `ai-inference` line, shortened here, also ends with `images match`. `not recorded` means
+    The `ai-inference` line is shortened here: in the output, its final `...` is `images match`,
+    as on the other lines. `not recorded` means
     that the app's YAML carries no content hashes yet; the next task records them. Once they are
     recorded, each line reads `files match, env match`. An app that is not installed yet shows
     `state -, YAML missing, files -, env -, images -`, and a field that cannot be computed on this
-    machine shows `not compared`. With `content_hashes = false`, every app
-    shows `files -, env -`. Apps of other projects appear as `<name>: unmanaged`.
+    machine shows `not compared`. With `content_hashes = false`, every app shows `files -, env -`.
+    Apps of other projects appear as `<name>: unmanaged`.
 
 3. Show the plan:
 
@@ -849,8 +864,9 @@ You can return to the current state with
         git -C /mnt/tank/ai/stacks/local-agent-stack status --porcelain
 
     The output is empty. If it lists files, someone edited the clone; the checkout in step 3 can
-    fail or carry the edits along. Save any edit you need elsewhere, then discard them with
-    `git -C /mnt/tank/ai/stacks/local-agent-stack checkout -- .`.
+    fail or carry the edits along. Save any edit you need elsewhere, then discard them:
+
+        git -C /mnt/tank/ai/stacks/local-agent-stack checkout -- .
 
 2. Fetch the new tag:
 
@@ -963,9 +979,13 @@ the server's file.
 
     The output is `1`.
 
-6. Verify that the server's file and your copy are identical: compare the output of
-   `sudo sha256sum /mnt/tank/ai/secrets/<stack>.env` on TrueNAS with that of
-   `sha256sum ~/.config/local-agent-stack/secrets/<stack>.env` on the workstation.
+6. Verify that the server's file and your copy are identical. On TrueNAS, run:
+
+        sudo sha256sum /mnt/tank/ai/secrets/<stack>.env
+
+    On the workstation, run:
+
+        sha256sum ~/.config/local-agent-stack/secrets/<stack>.env
 
     The two checksums are the same.
 
@@ -1122,7 +1142,8 @@ every other app that the release or your environment files changed.
         sudo midclt call -j app.redeploy <app>
 
     From the workstation, the same command runs over SSH with a terminal for the `sudo` prompt:
-    `ssh -t truenas_admin@192.0.2.10 'sudo midclt call -j app.redeploy <app>'`.
+
+        ssh -t truenas_admin@192.0.2.10 'sudo midclt call -j app.redeploy <app>'
 
 6. After each redeploy, wait until the app's containers are healthy before you redeploy the next
    app:
@@ -1183,9 +1204,11 @@ policy carries the release's new settings.
         cd ~/local-agent-stack
         ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
             --file ~/.config/local-agent-stack/desired.toml drift
+        echo $?
 
-    The output ends with `drift: none`, and the exit code (`echo $?`) is `0`. With the Caddy
-    image built on the server, add `--app ai-inference --app ai-rag --app ai-web` after `drift`.
+    The output ends with `drift: none`, and the exit code that `echo $?` prints is `0`. With the
+    Caddy image built on the server, add `--app ai-inference --app ai-rag --app ai-web` after
+    `drift`.
 
 2. Run the end-to-end checks:
 
@@ -1205,10 +1228,12 @@ policy carries the release's new settings.
           443/udp   ours: container caddy (app ai-edge)
 
     The last line reads `Result: every port the stack needs is free or already used by the stack
-    (exit 0).` `sudo` asks for the `truenas_admin` password once; the script only reads. From the
-    workstation, the same check runs with
-    `ssh -t truenas_admin@192.0.2.10 sh /mnt/tank/ai/stacks/local-agent-stack/tools/port-inventory.sh`.
-    For any `used by` line, see [Port inventory issues](#port-inventory-issues).
+    (exit 0).` `sudo` asks for the `truenas_admin` password once; the script only reads. For any
+    `used by` line, see [Port inventory issues](#port-inventory-issues). From the workstation, the
+    same check runs with:
+
+        ssh -t truenas_admin@192.0.2.10 \
+            sh /mnt/tank/ai/stacks/local-agent-stack/tools/port-inventory.sh
 
 4. If the release added model files or changed `stack/inference/llama-swap/config.yaml`, check
    the projector on the server ([Check the vision projector](#check-the-vision-projector)) and run
@@ -1369,16 +1394,12 @@ running it again repairs a job that was entered by hand.
                "schedule": {"minute": "0", "hour": "6", "dom": "*", "month": "*",
                             "dow": "*"},
                "stdout": True, "stderr": False, "enabled": True}
-        def call(*args):
-            out = subprocess.run(["midclt", "call", *args], check=True,
-                                 capture_output=True, text=True).stdout
-            return json.loads(out)
+        call = lambda *a: json.loads(subprocess.run(
+            ["midclt", "call", *a], check=True, capture_output=True, text=True).stdout)
         find = json.dumps([["description", "=", job["description"]]])
         old = call("cronjob.query", find)
-        if old:
-            call("cronjob.update", str(old[0]["id"]), json.dumps(job))
-        else:
-            call("cronjob.create", json.dumps(job))
+        res = (call("cronjob.update", str(old[0]["id"]), json.dumps(job)) if old
+               else call("cronjob.create", json.dumps(job)))
         new = call("cronjob.query", find)
         print(len(new), new[0]["user"], new[0]["schedule"]["hour"], new[0]["command"] == cmd)
         EOF
@@ -1390,15 +1411,20 @@ running it again repairs a job that was entered by hand.
 3. Go to **System** > **Advanced Settings** and check that the **Cron Jobs** card lists
    `deploy.py drift`, enabled.
 
-4. To test the command without waiting for 06:00, open a root shell with `sudo -i`, paste the
-   following command, and leave the root shell with `exit`:
+4. To test the command without waiting for 06:00, open a root shell:
+
+        sudo -i
+
+    In the root shell, paste the following command:
 
         out=$(env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
             GIT_CONFIG_VALUE_0=/mnt/tank/ai/stacks/local-agent-stack \
             python3 /mnt/tank/ai/stacks/local-agent-stack/tools/deploy.py \
             --local --file /mnt/tank/ai/stacks/desired.toml drift 2>&1) || echo "$out" >&2
 
-    The command prints nothing when the server matches the desired state.
+    The command prints nothing when the server matches the desired state. Leave the root shell:
+
+        exit
 
 #### Results
 
@@ -2021,11 +2047,12 @@ answers end to end.
 4. After a restart of the server, check what the `GPU persistence mode` Post Init task did at
    boot, and the settings now in effect:
 
-        cat /var/log/gpu.log
+        sudo cat /var/log/gpu.log
         nvidia-smi --query-gpu=persistence_mode,power.limit,enforced.power.limit --format=csv
 
     The first line of the log is the date and time of the last boot, and its last line reads
-    `Enabled, W.00 W` with your limit `W`, for example `Enabled, 280.00 W`. Persistence mode reads `Enabled`, and `enforced.power.limit` is the limit you chose in
+    `Enabled, W.00 W` with your limit `W`, for example `Enabled, 280.00 W`. Persistence mode
+    reads `Enabled`, and `enforced.power.limit` is the limit you chose in
     [Set persistence mode and the power limit](#set-persistence-mode-and-the-power-limit). A
     running GPU app keeps the GPU initialized and can hide a missing persistence mode, so the log
     is the record of the boot. If the file is missing or its last line differs, check the task
@@ -2057,9 +2084,10 @@ address must join `ai-net`; the stack does not include one.
    environment, and its built-in `printf` passes it to `curl` on standard input, so the key never
    appears in a command line or the process list:
 
-        sudo docker exec llama-swap sh -c \
-            'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
-            curl -fsS -H @- http://127.0.0.1:8080/running'
+        sudo docker exec -i llama-swap sh <<'EOF'
+        printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
+        curl -fsS -H @- http://127.0.0.1:8080/running
+        EOF
 
     The output lists `coder`, `embed` and `rerank` with the state `ready`, or `coder-moe` instead of
     `coder` while a client uses the fast profile.
@@ -2074,19 +2102,19 @@ address must join `ai-net`; the stack does not include one.
 
 3. Read the Prometheus metrics of the `coder` process:
 
-        sudo docker exec llama-swap sh -c \
-            'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
-            curl -fsS -H @- http://127.0.0.1:8080/upstream/coder/metrics' |
-            grep -m10 '^llamacpp:'
+        sudo docker exec -i llama-swap sh <<'EOF' | grep -m10 '^llamacpp:'
+        printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
+        curl -fsS -H @- http://127.0.0.1:8080/upstream/coder/metrics
+        EOF
 
     The lines include the requests in progress and the token counters of `llama-server`.
 
 4. Check that `coder` reads images, and read its vision projector's lines in the log:
 
-        sudo docker exec llama-swap sh -c \
-            'printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
-            curl -fsS -H @- http://127.0.0.1:8080/upstream/coder/props' |
-            grep -o '"vision":[a-z]*'
+        sudo docker exec -i llama-swap sh <<'EOF' | grep -o '"vision":[a-z]*'
+        printf "Authorization: Bearer %s\n" "$LLAMA_SWAP_API_KEY" |
+        curl -fsS -H @- http://127.0.0.1:8080/upstream/coder/props
+        EOF
         sudo docker logs llama-swap 2>&1 |
             grep -E 'loaded multimodal model|compute buffer size' | tail -n 4
 
@@ -2167,8 +2195,11 @@ Caddy renews the wildcard certificate 30 days before it expires. The `tls` check
 python3 tools/smoke.py --only tls
 ```
 
-On TrueNAS, `sudo docker logs caddy 2>&1 | grep -i 'certificate obtained'` shows each issuance and
-renewal.
+On TrueNAS, the following command shows each issuance and renewal:
+
+```
+sudo docker logs caddy 2>&1 | grep -i 'certificate obtained'
+```
 
 ## Logs per app
 
@@ -2312,7 +2343,7 @@ The server runs the new version, and `deploy.py` accepts it.
    effect:
 
         sudo midclt call initshutdownscript.query | grep -o 'GPU persistence mode'
-        cat /var/log/gpu.log
+        sudo cat /var/log/gpu.log
         nvidia-smi --query-gpu=persistence_mode,power.limit,enforced.power.limit --format=csv
 
     The first command prints `GPU persistence mode` once. The first line of the log is the date
@@ -2320,8 +2351,7 @@ The server runs the new version, and `deploy.py` accepts it.
     limit `W`, for example `Enabled, 280.00 W`; persistence mode reads `Enabled`, and
     `enforced.power.limit` is your limit. The apps start by themselves after the update, and a
     running GPU app hides a missing persistence mode, so the log is what shows that the task
-    worked at boot. If the task is
-    missing, or the log is missing or differs, run the command of
+    worked at boot. If the task is missing, or the log is missing or differs, run the command of
     [Add the GPU Post Init command](#add-the-gpu-post-init-command) again: it creates the task or
     repairs the stored command. Then restart once more and repeat this step.
 
@@ -2329,8 +2359,10 @@ The server runs the new version, and `deploy.py` accepts it.
 
         sudo docker network ls --filter name=ai-net
 
-    The output has one row, `ai-net`. If it is missing, the apps fail to start: create it again with
-    `sudo docker network create ai-net` and start the apps in **Apps** > **Installed**.
+    The output has one row, `ai-net`. If it is missing, the apps fail to start: create it again,
+    then start the apps in **Apps** > **Installed**:
+
+        sudo docker network create ai-net
 
 6. Check the containers:
 

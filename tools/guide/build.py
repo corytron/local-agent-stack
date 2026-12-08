@@ -10,7 +10,11 @@ Pipeline (docs/guide-style.md is the authoring contract):
   4. Check code blocks (docs/code-blocks-design.md, #39): before printing, every line of a code
      block that a chapter writes (not an include) is at most LINE_LIMIT characters and free of
      invisible or look-alike characters; after printing, every such line appears intact on one
-     line of the PDF's text (pdftotext -layout, one process per chapter).
+     line of the PDF's text (pdftotext -layout, one process per chapter). Round 2 adds: no
+     Python block statement (a line ending in ':') in a here-document or `python3 -c` (R7);
+     inline code tokens that cannot break, printed intact and inside the margin (R8, checked
+     with pdftohtml -xml); a ```check block printed with a "For checking, not for copying"
+     label (R9).
 
 Usage: tools/guide/build.py [--html-only] [--out build/guide]
        tools/guide/build.py --check-lines [chapter.md ...]   (source check only, no Chromium)
@@ -45,6 +49,18 @@ INVISIBLE = {
 	"\u2060": "word joiner", "\ufeff": "zero-width no-break space",
 }
 PRE = re.compile(r"<pre><code(?: [^>]*)?>(.*?)</code></pre>", re.S)
+# A rendered code block or an inline code span (R8: inline code is everything that is not a block).
+PRE_OR_CODE = re.compile(r"(<pre><code(?: [^>]*)?>.*?</code></pre>)|<code>(.*?)</code>", re.S)
+# Longest inline code token (R8) that fits its place: in prose 80 characters (at the 8.4 pt of
+# inline code, 88 fit at the deepest list nesting, less a margin for the text before it on the
+# line), in a table cell 50 (at 7.8 pt, 50 characters take 83 mm, under half the 182 mm text
+# width, leaving room for the other columns of a 2-5 column table). Over either, --check-lines
+# warns; the PDF check fails on any code that really runs past the margin.
+INLINE_LIMIT = 80
+INLINE_CELL_LIMIT = 50
+# The label of a block shown only for checking (R9).
+CHECK_LABEL = "For checking, not for copying"
+CHECK_FENCE = re.compile(r"^\s*(`{3,}|~{3,})\s*check\s*$")
 
 
 def slug_unique(seen: set[str], base: str) -> str:
@@ -169,7 +185,9 @@ def locate_blocks(raw: str, blocks: list[list[str]]) -> list[dict]:
 			if nos:
 				break
 		if nos:
-			out.append({"kind": "code", "line": nos[0], "lines": lines, "linenos": nos})
+			# a block fenced as ```check (R9): the line before its first line is that fence
+			check = nos[0] >= 2 and bool(CHECK_FENCE.match(src[nos[0] - 2]))
+			out.append({"kind": "code", "line": nos[0], "lines": lines, "linenos": nos, "check": check})
 			cursor = nos[-1]
 		elif nxt < len(src) and first_line(lines) == first_line(included(INCLUDE.match(src[nxt]), "include")):
 			out.append({"kind": "include", "line": nxt + 1, "lines": lines, "linenos": [nxt + 1] * len(lines)})
@@ -210,16 +228,104 @@ def code_html(block: dict) -> tuple[str, list[str]]:
 		h, lg = wrap_line(line)
 		rows.append(h)
 		longs += lg
-	cls = ["code"] + (["listing"] if block["kind"] == "include" else []) + (["long"] if len(block["lines"]) > 25 else [])
-	return f'<pre class="{" ".join(cls)}"><code>{"".join(rows)}</code></pre>', longs
+	check = block.get("check", False)
+	cls = (["code"] + (["listing"] if block["kind"] == "include" else []) + (["check"] if check else [])
+		+ (["long"] if len(block["lines"]) > 25 else []))
+	pre = f'<pre class="{" ".join(cls)}"><code>{"".join(rows)}</code></pre>'
+	if check:
+		pre = f'<div class="checkblock"><p class="check-label">{CHECK_LABEL}</p>{pre}</div>'
+	return pre, longs
+
+
+# R7: where a block runs Python. A here-document is Python when the line that opens it runs an
+# interpreter that reads its program from standard input (`python3 - <<'EOF'`, `python3 <<EOF`,
+# options allowed), writes a .py file (`cat > x.py <<EOF`), or stores it in a variable that a
+# later `python3 -c "$var"` runs (`py=$(cat <<'EOF'`).
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][\w.-]*)\1")
+PY_STDIN = re.compile(r"\bpython[0-9.]*(?:\s+-[A-Za-z]+)*\s+(?:-(?=\s|$)|<<)")
+PY_FILE = re.compile(r"(?:>|\btee\s+(?:-a\s+)?)\s*\S+\.py\b[^<]*<<")
+VAR_HEREDOC = re.compile(r"\b([A-Za-z_]\w*)=\$\(\s*cat\s+<<")
+PY_C = re.compile(r"\bpython[0-9.]*(?:(?:\s|\\\n)+-[A-Za-z]+)*?(?:\s|\\\n)+-c(?:\s|\\\n)+")
+VAR_REF = re.compile(r"^\$\{?([A-Za-z_]\w*)\}?$")
+
+
+def python_colon_lines(lines: list[str]) -> list[int]:
+	"""R7: indexes of the lines of a code block that end a Python line with ':'.
+
+	A ':' at the end of a Python line opens an indented block (`if`, `for`, `def`, `with`, `try`),
+	whose meaning a PDF viewer's copy can destroy by dropping the leading spaces. Checked are the
+	body lines of a Python here-document and every line of a `python3 -c` argument that another
+	line of the argument follows; comment lines are skipped.
+	"""
+	text = "\n".join(lines)
+	starts = [0]
+	for ln in lines:
+		starts.append(starts[-1] + len(ln) + 1)
+
+	def line_of(pos: int) -> int:
+		return next(i for i in range(len(lines)) if starts[i + 1] > pos)
+
+	def colon(seg: str) -> bool:
+		s = seg.rstrip()
+		return s.endswith(":") and not s.lstrip().startswith("#")
+
+	bad: set[int] = set()
+	py_vars: set[str] = set()
+	# `python3 -c` arguments: scan the quoted argument across lines
+	for m in PY_C.finditer(text):
+		i, q = m.end(), text[m.end():m.end() + 1]
+		if q not in ("'", '"'):
+			ref = VAR_REF.match(re.split(r"[\s;|&)]", text[i:], maxsplit=1)[0])
+			if ref:
+				py_vars.add(ref.group(1))
+			continue
+		j, arg = i + 1, []
+		while j < len(text) and text[j] != q:
+			if q == '"' and text[j] == "\\" and j + 1 < len(text):
+				arg.append(text[j:j + 2])
+				j += 2
+				continue
+			arg.append(text[j])
+			j += 1
+		body = "".join(arg)
+		ref = VAR_REF.match(body)
+		if ref:
+			py_vars.add(ref.group(1))
+			continue
+		segs = body.split("\n")
+		first = line_of(i + 1)
+		for k, seg in enumerate(segs[:-1]):
+			if colon(seg):
+				bad.add(first + k)
+	# here-documents
+	k = 0
+	while k < len(lines):
+		opener = lines[k]
+		delims = [d.group(2) for d in HEREDOC.finditer(opener)]
+		if not delims:
+			k += 1
+			continue
+		var = VAR_HEREDOC.search(opener)
+		is_py = bool(PY_STDIN.search(opener) or PY_FILE.search(opener) or (var and var.group(1) in py_vars))
+		k += 1
+		for d in delims:
+			while k < len(lines) and lines[k].strip() != d:
+				if is_py and colon(lines[k]):
+					bad.add(k)
+				k += 1
+			k += 1
+	return sorted(bad)
 
 
 def check_block_lines(path: str, blocks: list[dict]) -> list[str]:
-	"""R1 and R6 on the source: every line of a chapter-written block, as file:line: problem."""
+	"""R1, R6 and R7 on the source: every line of a chapter-written block, as file:line: problem."""
 	problems = []
 	for b in blocks:
 		if b["kind"] != "code":
 			continue
+		for k in python_colon_lines(b["lines"]):
+			problems.append(f"{rel(path)}:{b['linenos'][k]}: Python line ends in ':' (an indented block, which a"
+				" copy from the PDF can break; R7: write flat Python, or list a repository file)")
 		for no, line in zip(b["linenos"], b["lines"], strict=True):
 			where = f"{rel(path)}:{no}"
 			n = len(line.rstrip())
@@ -229,6 +335,60 @@ def check_block_lines(path: str, blocks: list[dict]) -> list[str]:
 				if ch in line:
 					problems.append(f"{where}: code line contains U+{ord(ch):04X} ({name})")
 	return problems
+
+
+def inline_html(body: str) -> str:
+	"""R8: every run of non-space characters of an inline code span in a span that cannot break.
+
+	Code blocks are left alone. A line ending inside a span becomes a space (as Markdown means
+	it), and the span keeps its spaces (guide.css: pre-wrap), so the printed text, and a copy of
+	it, is exactly the code's characters; nothing is added.
+	"""
+	def repl(m: re.Match) -> str:
+		if m.group(1):
+			return m.group(1)
+		parts = []
+		for piece in re.split(r"(\s+)", m.group(2)):
+			if not piece:
+				continue
+			if piece[0].isspace():
+				parts.append(" " * len(piece) if "\n" not in piece else " ")
+			else:
+				parts.append(f'<span class="t">{piece}</span>')
+		return f'<code class="inl">{"".join(parts)}</code>'
+	return PRE_OR_CODE.sub(repl, body)
+
+
+def inline_tokens(raw: str, blocks: list[dict]) -> list[dict]:
+	"""The inline code tokens a chapter writes, in order: {"line", "token", "cell"} (R8).
+
+	Read from the source, with the lines of code blocks, fences and includes blanked out first;
+	a token is a run of non-space characters inside single backticks, `cell` is true in a table
+	row (a line that starts with `|`).
+	"""
+	src = raw.expandtabs(4).split("\n")
+	skip = {no for b in blocks for no in b["linenos"]}
+	keep = ["" if (n + 1 in skip or CHECK_FENCE.match(ln) or re.match(r"^\s*(`{3,}|~{3,})", ln)
+		or INCLUDE.match(ln)) else ln for n, ln in enumerate(src)]
+	text = "\n".join(keep)
+	out = []
+	for m in re.finditer(r"(?<!`)`([^`]+)`(?!`)", text):
+		for t in re.finditer(r"\S+", m.group(1)):
+			at = m.start(1) + t.start()
+			no = text.count("\n", 0, at)
+			out.append({"line": no + 1, "token": t.group(0), "cell": keep[no].lstrip().startswith("|")})
+	return out
+
+
+def check_inline_lines(path: str, tokens: list[dict]) -> list[str]:
+	"""R8 on the source: inline code tokens too long for their place, as warnings."""
+	out = []
+	for t in tokens:
+		limit, place = (INLINE_CELL_LIMIT, "a table cell") if t["cell"] else (INLINE_LIMIT, "prose")
+		if len(t["token"]) > limit:
+			out.append(f"{rel(path)}:{t['line']}: inline code token of {len(t['token'])} characters in {place}"
+				f" (limit {limit}) may not fit its place: {t['token'][:60]}")
+	return out
 
 
 def code_blocks(path: str, body: str) -> tuple[str, list[dict]]:
@@ -254,10 +414,11 @@ def render_chapter(path: str) -> dict:
 
 	text = nest_fences(expand_includes(Path(path).read_text(encoding="utf-8"), path))
 	md = markdown.Markdown(extensions=EXTENSIONS, extension_configs=EXT_CONFIG)
-	body, blocks = code_blocks(path, md.convert(text))
+	body, blocks = code_blocks(path, inline_html(md.convert(text)))
 	problems = check_block_lines(path, blocks)
+	inline = inline_tokens(Path(path).read_text(encoding="utf-8"), blocks)
 	warnings = [f"{rel(path)}:{b['line']}: token of {len(t)} characters may break inside: {t[:60]}"
-		for b in blocks for t in b["long_tokens"]]
+		for b in blocks for t in b["long_tokens"]] + check_inline_lines(path, inline)
 	meta = {k: " ".join(v) for k, v in md.Meta.items()}
 	title = meta.get("title")
 	m = re.search(r"<h1[^>]*>(.*?)</h1>\s*", body, re.S)
@@ -273,7 +434,8 @@ def render_chapter(path: str) -> dict:
 		for l, i, t in re.findall(r'<h([23]) id="([^"]+)">(.*?)</h\1>', rest, re.S)]
 	return {"path": path, "title": title, "kind": meta.get("kind", "chapter"), "intro": intro,
 		"html": rest, "headings": headings, "problems": problems, "warnings": warnings,
-		"code": [{k: b[k] for k in ("kind", "linenos", "lines")} for b in blocks]}
+		"code": [{k: b[k] for k in ("kind", "linenos", "lines")} for b in blocks],
+		"inline": inline}
 
 
 def number_figures(doc: str) -> str:
@@ -478,6 +640,99 @@ def check_printed(path: str, first_page: int, text: str, blocks: list[dict]) -> 
 	return problems
 
 
+FONTSPEC = re.compile(r'<fontspec id="(\d+)"[^>]*family="([^"]*)"')
+TEXT_RUN = re.compile(r'<text top="(-?\d+)" left="(-?\d+)" width="(\d+)" height="(\d+)" font="(\d+)">(.*?)</text>', re.S)
+PAGE = re.compile(r'<page number="(\d+)"[^>]*width="(\d+)"')
+# The text column's side margin (guide.css: body padding 14 mm), in pdftohtml's units, which are
+# 1.5 per point at its default zoom. Justified prose ends up to 6 units past it (pdftohtml rounds
+# glyph boxes up), so a run fails when it ends SLACK units past, less than one code character (7).
+MARGIN_MM, SLACK = 14, 6.5
+
+
+def mono_runs(xml: str) -> list[dict]:
+	"""pdftohtml -xml output -> the runs of text in a monospace font: {page, top, left, right, text,
+	edge, prose} (edge: the page's right margin; prose: other text shares the printed line),
+	adjacent runs on one line joined. `right` leaves out trailing spaces."""
+	fonts = {i: fam for i, fam in FONTSPEC.findall(xml)}
+	runs: list[dict] = []
+	prose: set[tuple[int, int]] = set()
+	for pm in re.finditer(r"<page .*?</page>", xml, re.S):
+		h = PAGE.match(pm.group(0))
+		page, width = int(h.group(1)), int(h.group(2))
+		edge = width - MARGIN_MM / 25.4 * 72 * width / 595.28
+		for top, left, w, _h, font, raw in TEXT_RUN.findall(pm.group(0)):
+			text = html.unescape(re.sub(r"<[^>]+>", "", raw))
+			if "mono" not in fonts.get(font, "").lower():
+				if text.strip():
+					prose.add((page, int(top)))
+				continue
+			right = int(left) + int(w) * len(text.rstrip()) / max(1, len(text))
+			r = {"page": page, "top": int(top), "left": int(left), "right": right, "text": text, "edge": edge}
+			last = runs[-1] if runs else None
+			if last and last["page"] == page and abs(last["top"] - r["top"]) <= 2 and 0 <= r["left"] - last["right"] <= 2:
+				last["text"] += text
+				last["right"] = r["right"]
+			else:
+				runs.append(r)
+	for r in runs:
+		r["prose"] = any((r["page"], t) in prose for t in range(r["top"] - 3, r["top"] + 4))
+	return runs
+
+
+def check_inline_printed(path: str, runs: list[dict], tokens: list[dict], code_lines: set[str]) -> list[str]:
+	"""R8 on the PDF: every inline code token with a '-' or '/' is printed intact on one line, and no
+	code runs past the right margin.
+
+	`runs` are the chapter's monospace runs (mono_runs), `tokens` its inline tokens (inline_tokens;
+	those with a '-' or '/' are checked), `code_lines` the normalized lines of its code blocks, whose runs are
+	not taken for inline code (a run alone on its printed line whose text is part of a code line).
+	A token fails when no run contains it, or when a run's last word is its first part and the
+	first word of a run on one of the next printed lines, at or left of where the first part
+	began, is the rest (a line broken inside the token). When both parts are inline tokens of
+	the chapter on their own (`stack/` at a line's end, `web` starting the next), two spans are
+	taken to meet there, not one to break. A run past the margin names the source lines of the
+	longest inline token it contains, if any.
+	"""
+	problems = []
+	words = {t["token"] for t in tokens}
+	inline = [r for r in runs if r["prose"] or not any(norm(r["text"]) in c for c in code_lines)]
+	where: dict[str, list[int]] = {}
+	for t in tokens:
+		if "-" in t["token"] or "/" in t["token"]:
+			where.setdefault(t["token"], []).append(t["line"])
+	for tok, lines in where.items():
+		at = f"{rel(path)}:{lines[0]}" + (f" (also lines {', '.join(map(str, lines[1:]))})" if len(lines) > 1 else "")
+		broken = []
+		for i, r in enumerate(inline):
+			head = r["text"].rstrip()
+			last = head.split()[-1] if head.strip() else ""
+			if not last or last == tok or not tok.startswith(last):
+				continue
+			k = len(last)
+			if last in words and tok[k:] in words:
+				continue
+			start = r["right"] - (r["right"] - r["left"]) * k / max(1, len(head))
+			nxt = [n for n in inline[i + 1:i + 8]
+				if (n["page"], n["top"]) > (r["page"], r["top"] + 2) and n["left"] <= start + 2
+				and (n["page"] > r["page"] or n["top"] - r["top"] < 40)]
+			if any((n["text"].split() or [""])[0] == tok[k:] for n in nxt[:3]):
+				broken.append(f"{at}: inline code {tok[:60]} breaks after {tok[:k]!r} (page {r['page']})")
+		problems += broken
+		if not broken and not any(tok in r["text"] for r in runs):
+			pages = f"pages {runs[0]['page']}-{runs[-1]['page']}" if runs else "no code printed"
+			problems.append(f"{at}: inline code {tok[:60]} is not printed intact on one line ({pages})")
+	for r in runs:
+		if r["right"] > r["edge"] + SLACK:
+			inside = [t["token"] for t in tokens if t["token"] in r["text"]]
+			best = max(inside, key=len) if inside else None
+			lines = sorted({t["line"] for t in tokens if t["token"] == best})
+			at = f"{rel(path)}:{lines[0]}" if lines else rel(path)
+			if len(lines) > 1:
+				at += f" (or lines {', '.join(map(str, lines[1:6]))})"
+			problems.append(f"{at}: code runs past the right margin on page {r['page']}: {r['text'].strip()[:60]}")
+	return problems
+
+
 def check_pdf(pdf: Path, chapters: list[dict], jobs: int) -> list[str]:
 	"""Run check_printed on every chapter's page range, one pdftotext per chapter, in parallel."""
 	pages = read_dests(pdf)
@@ -487,13 +742,18 @@ def check_pdf(pdf: Path, chapters: list[dict], jobs: int) -> list[str]:
 
 	def one(i: int) -> list[str]:
 		ch = chapters[i]
-		if not any(b["kind"] == "code" for b in ch["code"]):
-			return []
-		cmd = ["pdftotext", "-layout", "-enc", "UTF-8", "-f", str(starts[i])]
+		rng = ["-f", str(starts[i])]
 		if i + 1 < len(chapters):
-			cmd += ["-l", str(max(starts[i], starts[i + 1] - 1))]
-		text = subprocess.run([*cmd, str(pdf), "-"], capture_output=True, text=True, check=True).stdout
-		return check_printed(ch["path"], starts[i], text, ch["code"])
+			rng += ["-l", str(max(starts[i], starts[i + 1] - 1))]
+		problems = []
+		if any(b["kind"] == "code" for b in ch["code"]):
+			cmd = ["pdftotext", "-layout", "-enc", "UTF-8", *rng, str(pdf), "-"]
+			text = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+			problems += check_printed(ch["path"], starts[i], text, ch["code"])
+		cmd = ["pdftohtml", "-xml", "-i", "-q", "-stdout", *rng, str(pdf)]
+		xml = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+		code_lines = {norm(ln) for b in ch["code"] for ln in b["lines"] if norm(ln)}
+		return problems + check_inline_printed(ch["path"], mono_runs(xml), ch.get("inline", []), code_lines)
 
 	with cf.ThreadPoolExecutor(max_workers=max(1, min(jobs, len(chapters)))) as ex:
 		return [p for ps in ex.map(one, range(len(chapters))) for p in ps]
@@ -538,7 +798,7 @@ def main() -> None:
 	n = report_lines(chapters)
 	if n:
 		raise SystemExit(f"{n} code line problem(s); nothing printed (docs/code-blocks-design.md)")
-	out = Path(a.out)
+	out = Path(a.out).resolve()
 	out.mkdir(parents=True, exist_ok=True)
 	stem = cfg.get("filename", "deployment-guide")
 	src = out / f"{stem}.html"

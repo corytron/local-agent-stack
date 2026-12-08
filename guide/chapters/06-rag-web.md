@@ -159,26 +159,33 @@ command line. Run it once: every run creates another valid key.
 
 2. Create the key:
 
-        sudo docker exec litellm python3 -c "import json, os, urllib.request as u; \
-        body = json.dumps({'models': ['local-coder', 'local-fast', 'local-coder-moe', \
-        'local-embed', 'local-rerank'], \
-        'metadata': {'client': 'open-webui'}}).encode(); \
-        req = u.Request('http://127.0.0.1:4000/key/generate', data=body, \
-        headers={'Authorization': 'Bearer ' + os.environ['LITELLM_MASTER_KEY'], \
-        'Content-Type': 'application/json'}); \
-        print(json.load(u.urlopen(req))['key'])"
+        PY=$(cat <<'EOF'
+        import json, os, urllib.request as u
+        body = json.dumps({'models': ['local-coder', 'local-fast', 'local-coder-moe',
+        'local-embed', 'local-rerank'], 'metadata': {'client': 'open-webui'}}).encode()
+        auth = 'Bearer ' + os.environ['LITELLM_MASTER_KEY']
+        req = u.Request('http://127.0.0.1:4000/key/generate', data=body,
+        headers={'Authorization': auth, 'Content-Type': 'application/json'})
+        print(json.load(u.urlopen(req))['key'])
+        EOF
+        )
+        sudo docker exec litellm python3 -c "$PY"
 
     The command prints the new key, which starts with `sk-`. Copy it; it is `<litellm-webui-key>`.
 
-3. Check which models the key allows. Read the key into a shell variable: run the command, paste
-   the key, and press Enter. The key is not echoed, and the next command passes it to `curl` on
-   standard input, so it does not appear in the process list:
+3. Check which models the key allows. Read the key into a shell variable: run the `read` line,
+   paste the key, and press Enter. The key is not echoed, and the command after it passes it to
+   `curl` on standard input, so it does not appear in the process list:
 
+        PY=$(cat <<'EOF'
+        import json, sys
+        print(sorted(m['id'] for m in json.load(sys.stdin)['data']))
+        EOF
+        )
         printf 'Key: '; read -rs K; echo
         printf 'Authorization: Bearer %s\n' "$K" |
           sudo docker exec -i llama-swap curl -sS -H @- http://litellm:4000/v1/models |
-          python3 -c "import json, sys; \
-            print(sorted(m['id'] for m in json.load(sys.stdin)['data']))"
+          python3 -c "$PY"
         unset K
 
     The output is
@@ -356,8 +363,10 @@ The template of `rag.env`, for reference:
 
 4. In **Name**, enter `ai-rag`.
 
-5. In **Custom Config**, enter exactly the following YAML. It is the file
-   `stack/rag/truenas-app.yaml` of the release:
+5. In **Custom Config**, enter exactly the YAML of the file `stack/rag/truenas-app.yaml` of the
+   release. Copy it from that file in the clone on the workstation, opened in a text editor, not
+   from this guide: YAML depends on its leading spaces, which a copy from a PDF can lose. The file
+   holds these lines:
 
     {{ include stack/rag/truenas-app.yaml }}
 
@@ -370,7 +379,9 @@ The template of `rag.env`, for reference:
 
     TrueNAS validates the YAML, pulls the three images and starts the containers. If the
     installation fails, TrueNAS shows the error of the installation job; the Compose output is in
-    `/var/log/app_lifecycle.log` (`sudo tail -n 50 /var/log/app_lifecycle.log`).
+    `/var/log/app_lifecycle.log`:
+
+        sudo tail -n 50 /var/log/app_lifecycle.log
 
 7. Wait until the three containers report healthy:
 
@@ -384,7 +395,11 @@ The template of `rag.env`, for reference:
 
 The `ai-rag` app is listed in **Apps** > **Installed**, and its three containers are healthy. The
 logs of each container are under **Apps** > **Installed** > `ai-rag` > **Workloads** > **View
-Logs**, or `sudo docker logs <container>` in the shell.
+Logs**, or in the shell, with the container's name in place of `<container>`:
+
+```
+sudo docker logs <container>
+```
 
 If `pgvector` keeps restarting instead, see
 [Recreate the pgvector dataset with the Generic preset](#recreate-the-pgvector-dataset-with-the-generic-preset).
@@ -642,25 +657,24 @@ was not measured; it depends on the download of the base image and the packages.
 
         sudo install -d /mnt/tank/ai/appdata/mcp-hub
 
-4. Write the compose override file that selects the local image:
+4. Write the compose override file that selects the local image. It is written in YAML's flow
+   style, with braces, so its meaning does not depend on leading spaces, which a copy from a PDF
+   can lose:
 
         sudo tee /mnt/tank/ai/appdata/mcp-hub/local-image.override.yaml > /dev/null <<'EOF'
-        services:
-          mcp-hub:
-            image: local-agent-stack-mcp-hub:0.15.0-local
-            pull_policy: never
+        {services: {mcp-hub: {image: local-agent-stack-mcp-hub:0.15.0-local,
+        pull_policy: never}}}
         EOF
 
 5. When you install the app in [Install ai-web from a YAML wrapper](#install-ai-web-from-a-yaml-wrapper),
-   use the following YAML instead of the standard one. Compose merges the two files, and the
-   override replaces only the image:
+   use the following YAML instead of the standard one, also in flow style. Compose merges the two
+   files, and the override replaces only the image:
 
-        include:
-          - path:
-              - /mnt/tank/ai/stacks/local-agent-stack/stack/web/compose.yaml
-              - /mnt/tank/ai/appdata/mcp-hub/local-image.override.yaml
-            env_file: /mnt/tank/ai/secrets/web.env
-        services: {}
+        {include: [{path: [
+        /mnt/tank/ai/stacks/local-agent-stack/stack/web/compose.yaml,
+        /mnt/tank/ai/appdata/mcp-hub/local-image.override.yaml],
+        env_file: /mnt/tank/ai/secrets/web.env}],
+        services: {}}
 
 6. List the override in your desired-state file, the copy of `deploy/truenas.toml` that Chapter 10
    creates in [Create your desired-state file](#create-your-desired-state-file). Add this line to
@@ -669,17 +683,22 @@ was not measured; it depends on the download of the base image and the packages.
 
         overrides = ["/mnt/tank/ai/appdata/mcp-hub/local-image.override.yaml"]
 
-    `deploy.py apply` then writes the same YAML as step 5, followed by its content hashes, and
-    keeps the override; without the line, `apply` would replace the YAML with the four lines of
-    `stack/web/truenas-app.yaml` and return to the published image.
+    `deploy.py apply` then writes the YAML of step 5 in block style, followed by its content
+    hashes, and keeps the override; without the line, `apply` would replace the YAML with the four
+    lines of `stack/web/truenas-app.yaml` and return to the published image.
 
 #### Results
 
 The `ai-web` app runs the image built on the server once it is installed with the YAML of step 5.
 A redeploy does not rebuild the image: repeat steps 1 and 2 after every release update that changes
-files under `stack/web/mcp-hub`, then redeploy the app with
-`sudo midclt call -j app.redeploy ai-web`. As for the Caddy image, `deploy.py plan` and `drift`
-report `ai-web` with images other than the release's while the local image runs.
+files under `stack/web/mcp-hub`, then redeploy the app:
+
+```
+sudo midclt call -j app.redeploy ai-web
+```
+
+As for the Caddy image, `deploy.py plan` and `drift` report `ai-web` with images other than the
+release's while the local image runs.
 
 To return to the published image, remove the `overrides` line from the `[apps.ai-web]` table of
 your desired-state file and run `deploy.py apply --app ai-web` as in Chapter 10, or, without a
@@ -737,8 +756,10 @@ first start. The installation itself does not need `ai-edge`; signing in does.
 
 3. In **Name**, enter `ai-web`.
 
-4. In **Custom Config**, enter exactly the following YAML. It is the file
-   `stack/web/truenas-app.yaml` of the release:
+4. In **Custom Config**, enter exactly the YAML of the file `stack/web/truenas-app.yaml` of the
+   release. Copy it from that file in the clone on the workstation, opened in a text editor, not
+   from this guide: YAML depends on its leading spaces, which a copy from a PDF can lose. The file
+   holds these lines:
 
     {{ include stack/web/truenas-app.yaml }}
 
@@ -912,23 +933,30 @@ correct it on the same page and click **Save**.
 
         sudo -v
         K=$(sudo sed -n 's/^LITELLM_WEBUI_KEY=//p' /mnt/tank/ai/secrets/web.env)
+        PY=$(cat <<'EOF'
+        import json, sys
+        print(len(json.load(sys.stdin)['data'][0]['embedding']))
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$K" |
           sudo docker exec -i open-webui curl -s -H @- -H 'Content-Type: application/json' \
             -d '{"model":"local-embed","input":"pgvector adds vector search to PostgreSQL"}' \
             http://litellm:4000/v1/embeddings |
-          python3 -c "import json, sys; \
-            print(len(json.load(sys.stdin)['data'][0]['embedding']))"
+          python3 -c "$PY"
 
     The output is `1024`, the vector size of the embedding model.
 
 7. Check the reranking route in the same shell, then clear the variable:
 
+        B=$(cat <<'EOF'
+        {"model":"local-rerank","query":"what is pgvector",
+        "documents":["pgvector adds vector search to PostgreSQL","bananas are yellow"],
+        "top_n":2}
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$K" |
           sudo docker exec -i open-webui curl -s -H @- -H 'Content-Type: application/json' \
-            -d '{"model":"local-rerank","query":"what is pgvector",
-                 "documents":["pgvector adds vector search to PostgreSQL","bananas are yellow"],
-                 "top_n":2}' \
-            http://litellm:4000/v1/rerank
+            -d "$B" http://litellm:4000/v1/rerank
         unset K
 
     The answer holds `results`, each with an `index` and a `relevance_score`; the document with
@@ -943,7 +971,10 @@ If steps 6 and 7 succeed but the model selector in step 3 is empty, the key that
 differs from the key in `web.env` (for example, a placeholder was seeded). Enter the key from
 `web.env` in **Settings** > **Connections** for the `http://litellm:4000/v1` connection and in
 **Settings** > **Documents** twice, as the embedding key and as the reranker key. To display it:
-`sudo sed -n 's/^LITELLM_WEBUI_KEY=//p' /mnt/tank/ai/secrets/web.env`.
+
+```
+sudo sed -n 's/^LITELLM_WEBUI_KEY=//p' /mnt/tank/ai/secrets/web.env
+```
 
 If step 7 fails while step 6 succeeds, use
 [Point the reranker at llama-swap](#point-the-reranker-at-llama-swap).
@@ -976,12 +1007,15 @@ bypass LiteLLM's keys and logs.
 
         sudo -v
         L=$(sudo sed -n 's/^LLAMA_SWAP_API_KEY=//p' /mnt/tank/ai/secrets/inference.env)
+        B=$(cat <<'EOF'
+        {"model":"rerank","query":"what is pgvector",
+        "documents":["pgvector adds vector search to PostgreSQL","bananas are yellow"],
+        "top_n":2}
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$L" |
           sudo docker exec -i open-webui curl -s -H @- -H 'Content-Type: application/json' \
-            -d '{"model":"rerank","query":"what is pgvector",
-                 "documents":["pgvector adds vector search to PostgreSQL","bananas are yellow"],
-                 "top_n":2}' \
-            http://llama-swap:8080/v1/rerank
+            -d "$B" http://llama-swap:8080/v1/rerank
         unset L
 
     The answer holds `results` with `index` and `relevance_score`.
@@ -1223,9 +1257,14 @@ require `OIKB_API_KEY`, which the commands read from the container's environment
 
 1. On TrueNAS, start a sync of `rag-docs` now:
 
-        sudo docker exec oikb python -c "import os, urllib.request as u; \
-        u.urlopen(u.Request('http://127.0.0.1:8080/sync/rag-docs', method='POST', \
-        headers={'Authorization': 'Bearer ' + os.environ['OIKB_API_KEY']}))"
+        PY=$(cat <<'EOF'
+        import os, urllib.request as u
+        url = 'http://127.0.0.1:8080/sync/rag-docs'
+        auth = {'Authorization': 'Bearer ' + os.environ['OIKB_API_KEY']}
+        u.urlopen(u.Request(url, method='POST', headers=auth))
+        EOF
+        )
+        sudo docker exec oikb python -c "$PY"
 
     The command returns without output. An `HTTP Error 401` means that the key in the request does
     not match `OIKB_API_KEY`.
@@ -1240,9 +1279,14 @@ require `OIKB_API_KEY`, which the commands read from the container's environment
 
 3. Display the sync history:
 
-        sudo docker exec oikb python -c "import os, urllib.request as u; \
-        print(u.urlopen(u.Request('http://127.0.0.1:8080/history', \
-        headers={'Authorization': 'Bearer ' + os.environ['OIKB_API_KEY']})).read().decode())"
+        PY=$(cat <<'EOF'
+        import os, urllib.request as u
+        url = 'http://127.0.0.1:8080/history'
+        auth = {'Authorization': 'Bearer ' + os.environ['OIKB_API_KEY']}
+        print(u.urlopen(u.Request(url, headers=auth)).read().decode())
+        EOF
+        )
+        sudo docker exec oikb python -c "$PY"
 
 4. Follow the log while a sync runs, and press Ctrl+C to stop:
 
@@ -1344,9 +1388,11 @@ through the edge app.
 
 !!! note
     Public search engines suspend a metasearch instance that triggers their CAPTCHAs, for example
-    for an hour. Suspended engines are the main reason for empty or thin results. Check
-    `sudo docker logs --tail 50 searxng` or the statistics page at
-    `https://search.lab.example.com/stats`, and wait for the suspension to end.
+    for an hour. Suspended engines are the main reason for empty or thin results. Check the log of
+    `searxng` or the statistics page at `https://search.lab.example.com/stats`, and wait for the
+    suspension to end. To read the log:
+
+        sudo docker logs --tail 50 searxng
 
 ### Search the web from an Open WebUI chat
 
@@ -1425,13 +1471,17 @@ requests of the session send it back. Each answer is either plain JSON or an eve
 
 5. Start a session:
 
+        B=$(cat <<'EOF'
+        {"jsonrpc":"2.0","id":1,"method":"initialize",
+        "params":{"protocolVersion":"2025-06-18","capabilities":{},
+        "clientInfo":{"name":"check","version":"0"}}}
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$T" |
           sudo docker exec -i open-webui curl -s -i http://mcp-hub:8096/servers/$N/mcp \
             -H @- -H 'Content-Type: application/json' \
             -H 'Accept: application/json, text/event-stream' \
-            -d '{"jsonrpc":"2.0","id":1,"method":"initialize",
-                 "params":{"protocolVersion":"2025-06-18","capabilities":{},
-                 "clientInfo":{"name":"check","version":"0"}}}'
+            -d "$B"
 
     The status line shows `200`, and the JSON result holds `protocolVersion` and a
     `serverInfo` with the server's name and version. For `fetch`, the name is `mcp-fetch` and the
@@ -1470,13 +1520,17 @@ requests of the session send it back. Each answer is either plain JSON or an eve
 
 9. For `kb`, call `list_knowledge_bases`, which runs as the `kb-reader` user:
 
+        B=$(cat <<'EOF'
+        {"jsonrpc":"2.0","id":3,"method":"tools/call",
+        "params":{"name":"list_knowledge_bases","arguments":{}}}
+        EOF
+        )
         printf 'Authorization: Bearer %s\n' "$T" |
           sudo docker exec -i open-webui curl -s http://mcp-hub:8096/servers/kb/mcp \
             -H @- -H "Mcp-Session-Id: $S" -H 'MCP-Protocol-Version: 2025-06-18' \
             -H 'Content-Type: application/json' \
             -H 'Accept: application/json, text/event-stream' \
-            -d '{"jsonrpc":"2.0","id":3,"method":"tools/call",
-                 "params":{"name":"list_knowledge_bases","arguments":{}}}'
+            -d "$B"
 
     The result names the `rag-docs` knowledge base and its ID. An authentication error means that
     `KB_READER_TOKEN` is empty or wrong, or that `ai-web` was not redeployed after it was set.
@@ -1829,19 +1883,22 @@ reranker key. A new key goes into all three, and then into `web.env`.
 5. Repeat steps 3, 6 and 7 of
    [Check the Open WebUI connections and document settings](#check-the-open-webui-connections-and-document-settings).
 
-6. Delete the old key in LiteLLM. Read the old key into a shell variable: run the first command,
-   paste the old key, and press Enter. The second command passes it to the container on standard
-   input, and takes the master key from the container's own environment, so neither key appears in
-   the process list:
+6. Delete the old key in LiteLLM. Read the old key into a shell variable: run the `read` line,
+   paste the old key, and press Enter. The command after it passes the key to the container on
+   standard input, and takes the master key from the container's own environment, so neither key
+   appears in the process list:
 
+        PY=$(cat <<'EOF'
+        import json, os, sys, urllib.request as u
+        body = json.dumps({'keys': [sys.stdin.readline().strip()]}).encode()
+        auth = 'Bearer ' + os.environ['LITELLM_MASTER_KEY']
+        req = u.Request('http://127.0.0.1:4000/key/delete', data=body,
+        headers={'Authorization': auth, 'Content-Type': 'application/json'})
+        print(u.urlopen(req).read().decode())
+        EOF
+        )
         sudo -v; printf 'Old key: '; read -rs OLD; echo
-        printf '%s\n' "$OLD" |
-          sudo docker exec -i litellm python3 -c "import json, os, sys, urllib.request as u; \
-        body = json.dumps({'keys': [sys.stdin.readline().strip()]}).encode(); \
-        req = u.Request('http://127.0.0.1:4000/key/delete', data=body, \
-        headers={'Authorization': 'Bearer ' + os.environ['LITELLM_MASTER_KEY'], \
-        'Content-Type': 'application/json'}); \
-        print(u.urlopen(req).read().decode())"
+        printf '%s\n' "$OLD" | sudo docker exec -i litellm python3 -c "$PY"
 
     The response lists the deleted key under `deleted_keys`.
 

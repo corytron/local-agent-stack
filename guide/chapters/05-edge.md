@@ -531,9 +531,25 @@ system resolver, which shows that the client uses the gateway. `dig` and `Resolv
 
 Every client resolves every host name to `192.0.2.10` through the gateway. If the gateway answers
 but the system resolver does not, the client uses another DNS server: check the list of DNS servers
-from the step for its system, and flush its cache: `resolvectl flush-caches` on Ubuntu,
-`sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder` on macOS, `ipconfig /flushdns` on
-Windows. If the client must keep another DNS server, use the hosts file
+from the step for its system, and flush its cache. On Ubuntu:
+
+```
+resolvectl flush-caches
+```
+
+On macOS:
+
+```
+sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
+```
+
+On Windows:
+
+```
+ipconfig /flushdns
+```
+
+If the client must keep another DNS server, use the hosts file
 ([Other DNS servers and the hosts file](#other-dns-servers-and-the-hosts-file)). If the gateway
 itself does not answer, check the records
 ([Add the host names to local DNS](#add-the-host-names-to-local-dns)).
@@ -987,8 +1003,11 @@ issued, [Switch to the production CA](#switch-to-the-production-ca) changes one 
 #### Results
 
 `edge.env` is complete on the workstation and on the server, set for the staging service. To
-change a value later, edit the workstation copy, repeat steps 7 to 9, and redeploy the app with
-`sudo midclt call -j app.redeploy ai-edge`.
+change a value later, edit the workstation copy, repeat steps 7 to 9, and redeploy the app:
+
+```
+sudo midclt call -j app.redeploy ai-edge
+```
 
 ## The Caddy image
 
@@ -1013,13 +1032,16 @@ Table: Publication of the Caddy image
 | Platform | `linux/amd64` |
 | Tags | `<caddy-version>`, for example `2.11.9`, and `<caddy-version>-<commit>`, where `<commit>` is the first 12 characters of the commit |
 | Provenance | A signed build provenance attestation, pushed to the registry next to the image |
-| Run summary | The line to pin in the compose file: `image: ghcr.io/corytron/local-agent-stack-caddy:2.11.9@sha256:<digest>` |
+| Run summary | The `image:` line to pin in the compose file, with the image's digest (shown below the table) |
 
 The Caddy version appears in both `FROM` lines of the Dockerfile, and the workflow refuses to build
 when they differ. Each DNS module is pinned to its latest release on 15 November 2026
 (`digitalocean` to a commit, because it has no tagged release), and Go verifies every module against its checksum
 database during the build. The build removes the file capability that `xcaddy` sets on the binary:
 with every capability dropped in the container, a binary that carries one cannot start.
+
+The run summary shows the line to pin in the compose file:
+`image: ghcr.io/corytron/local-agent-stack-caddy:2.11.9@sha256:<digest>`.
 
 The workflow runs in this repository on GitHub, on `main` only; no other project publishes the
 image. A release copies the digest from the run summary into the `image:` line of
@@ -1204,27 +1226,27 @@ takes several minutes.
     `dns.providers.digitalocean`, `dns.providers.duckdns`, `dns.providers.namecheap`,
     `dns.providers.ovh`, `dns.providers.porkbun` and `dns.providers.route53`.
 
-4. Write the compose override file that selects the local image:
+4. Write the compose override file that selects the local image. It is written in YAML's flow
+   style, with braces, so its meaning does not depend on leading spaces, which a copy from a PDF
+   can lose:
 
         sudo tee /mnt/tank/ai/appdata/caddy/local-image.override.yaml > /dev/null <<'EOF'
-        services:
-          caddy:
-            image: local-agent-stack-caddy:2.11.9-local
-            pull_policy: never
+        {services: {caddy: {image: local-agent-stack-caddy:2.11.9-local,
+        pull_policy: never}}}
         EOF
 
 5. When you install the app in [Create the ai-edge custom app](#create-the-ai-edge-custom-app),
-   use the following YAML instead of the standard one. Compose merges the two files, and the
-   override replaces only the image:
+   use the following YAML instead of the standard one, also in flow style. Compose merges the two
+   files, and the override replaces only the image:
 
-        include:
-          - path:
-              - /mnt/tank/ai/stacks/local-agent-stack/stack/edge/compose.yaml
-              - /mnt/tank/ai/appdata/caddy/local-image.override.yaml
-            env_file: /mnt/tank/ai/secrets/edge.env
-        services: {}
+        {include: [{path: [
+        /mnt/tank/ai/stacks/local-agent-stack/stack/edge/compose.yaml,
+        /mnt/tank/ai/appdata/caddy/local-image.override.yaml],
+        env_file: /mnt/tank/ai/secrets/edge.env}],
+        services: {}}
 
-    If you also use the internal CA of Appendix D, list its override file as a third path.
+    If you also use the internal CA of Appendix D, list its override file as a third path: add a
+    comma after the second path, and the third path before the closing `]`.
 
 6. List the override in your desired-state file, the copy of `deploy/truenas.toml` that Chapter 10
    creates in [Create your desired-state file](#create-your-desired-state-file). Add this line to
@@ -1234,16 +1256,19 @@ takes several minutes.
         overrides = ["/mnt/tank/ai/appdata/caddy/local-image.override.yaml"]
 
     With the internal CA of Appendix D as well, the list names both files, in the order of the
-    paths in step 5. `deploy.py apply` then writes the same YAML as step 5, followed by its content
-    hashes, and keeps the override; without the line, `apply` would replace the YAML with the four
-    lines of `stack/edge/truenas-app.yaml` and return to the published image.
+    paths in step 5. `deploy.py apply` then writes the YAML of step 5 in block style, followed by
+    its content hashes, and keeps the override; without the line, `apply` would replace the YAML
+    with the four lines of `stack/edge/truenas-app.yaml` and return to the published image.
 
 #### Results
 
 The edge app runs the image built on the server. Repeat steps 1 to 3 after every release update
-that changes `stack/edge/Dockerfile`, then redeploy the app with
-`sudo midclt call -j app.redeploy ai-edge`: a redeploy does not rebuild the image, and `deploy.py`
-does not detect a rebuilt image or a changed override file.
+that changes `stack/edge/Dockerfile`, then redeploy the app, because a redeploy does not rebuild the
+image, and `deploy.py` does not detect a rebuilt image or a changed override file:
+
+```
+sudo midclt call -j app.redeploy ai-edge
+```
 
 !!! note
     `deploy.py` compares the images that an app runs with the images of the release's compose file,
@@ -1327,8 +1352,10 @@ screen of a custom app shows only this YAML; the included files are changed thro
 
 2. Enter **Name** `ai-edge`.
 
-3. Enter the following YAML in **Custom Config**. It is the file `stack/edge/truenas-app.yaml` of
-   the release:
+3. Enter the YAML of the file `stack/edge/truenas-app.yaml` of the release in **Custom Config**.
+   Copy it from that file in the clone on the workstation, opened in a text editor, not from this
+   guide: YAML depends on its leading spaces, which a copy from a PDF can lose. The file holds
+   these lines:
 
     {{ include stack/edge/truenas-app.yaml }}
 
@@ -1368,7 +1395,9 @@ the verification.
 
     About a minute after the start, `caddy` shows `Up ... (healthy)` and `gpu-exporter` shows
     `Up ...` (it has no health check). A status of `Restarting` means that the container fails;
-    read its log with `sudo docker logs <container>`.
+    read its log, with the container's name in place of `<container>`:
+
+        sudo docker logs <container>
 
 2. Check the published ports:
 
@@ -1559,14 +1588,17 @@ Table: Certificate issuance errors
 | Message in the Caddy log or at start-up | Cause | Action |
 |---|---|---|
 | `expected 1 zone, got 0` | The challenge lookup got an answer from a local zone for the lab domain | Keep public resolvers in `ACME_RESOLVERS`; check that the server can send DNS queries to them |
-| `timed out waiting for record to fully propagate` | The resolvers in `ACME_RESOLVERS` do not see the public zone, DNS to the internet is blocked, or the gateway answers the server's queries to them (a UniFi Content Filter or Ad Blocking policy covers the server) | As above; check the zone's name servers with `dig +short NS example.com @1.1.1.1`, and run step 6 of [Verify the edge containers](#verify-the-edge-containers) |
+| `timed out waiting for record to fully propagate` | The resolvers in `ACME_RESOLVERS` do not see the public zone, DNS to the internet is blocked, or the gateway answers the server's queries to them (a UniFi Content Filter or Ad Blocking policy covers the server) | As above; check the zone's name servers as in [Check that the zone is on Cloudflare](#check-that-the-zone-is-on-cloudflare), and run step 6 of [Verify the edge containers](#verify-the-edge-containers) |
 | `File to import not found: dns-<name>` | `DNS_PROVIDER` names a provider that is not in the image | Set one of the eight provider names |
 | Caddy refuses the token at start-up | `DNS_PROVIDER_TOKEN` is a placeholder or not a Cloudflare token | Store the token from [Create a zone-scoped API token](#create-a-zone-scoped-api-token) |
 | An authentication or permission error from the Cloudflare API | The token is revoked, expired, or lacks a permission or the zone | Repeat [Verify the API token](#verify-the-api-token); create a new token if needed |
 | `set <VARIABLE> in edge.env` when you save or redeploy | A required variable is missing | Complete `edge.env` and copy it to the server again |
 
-After you correct `edge.env` on the workstation, copy it to the server and run
-`sudo midclt call -j app.redeploy ai-edge`.
+After you correct `edge.env` on the workstation, copy it to the server and redeploy the app:
+
+```
+sudo midclt call -j app.redeploy ai-edge
+```
 
 ## Verify each host name
 
@@ -1751,10 +1783,14 @@ The exporter reports the GPU, and its values match `nvidia-smi`.
     Not tested on a host with a GPU: the exporter runs with every Linux capability dropped, which is
     expected to be enough for NVML, because it needs only the device nodes that the NVIDIA runtime
     adds. Check the result of step 1. If `wget` gets no answer, if `nvidia_smi_nvml_return_code` is
-    not `0`, if `sudo docker ps` shows `gpu-exporter` as `Restarting`, or if
-    `sudo docker logs gpu-exporter` shows an NVML error, the exporter cannot read the GPU in this
-    configuration. Caddy and the other apps are not affected, and `nvidia-smi` on the host shows the
-    same values. Record the log output in a project issue so that the compose file can be
+    not `0`, if `gpu-exporter` shows as `Restarting` in step 1 of
+    [Verify the edge containers](#verify-the-edge-containers), or if its log shows an NVML error,
+    the exporter cannot read the GPU in this configuration. Read the log with:
+
+        sudo docker logs gpu-exporter
+
+    Caddy and the other apps are not affected, and `nvidia-smi` on the host shows the same values.
+    Record the log output in a project issue so that the compose file can be
     corrected.
 
 ## Security of the edge

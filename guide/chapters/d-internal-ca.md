@@ -110,9 +110,17 @@ and a browser that uses only a public secure DNS service cannot resolve it
 
 3. Verify the name through the system resolver of each client:
 
-    - Ubuntu: `getent hosts chat.lab.home.arpa`
-    - macOS: `dscacheutil -q host -a name chat.lab.home.arpa`
-    - Windows (PowerShell): `Resolve-DnsName chat.lab.home.arpa -Type A`
+    - Ubuntu:
+
+            getent hosts chat.lab.home.arpa
+
+    - macOS:
+
+            dscacheutil -q host -a name chat.lab.home.arpa
+
+    - Windows (PowerShell):
+
+            Resolve-DnsName chat.lab.home.arpa -Type A
 
     Each command returns `192.0.2.10`. If one does not, check the client's DNS servers as in
     [Check name resolution from each client](#check-name-resolution-from-each-client).
@@ -209,17 +217,17 @@ file then mounts the copy in place of the release's file.
     `import dns-` line. If the output differs, the release's `Caddyfile` has changed; compare it
     with the copy and edit the copy by hand.
 
-4. Write the compose override file:
+4. Write the compose override file. Copy the whole block, from the first line to `EOF`:
 
         sudo tee /mnt/tank/ai/appdata/caddy/internal-ca.override.yaml > /dev/null <<'EOF'
-        services:
-          caddy:
-            volumes:
-              - /mnt/tank/ai/appdata/caddy/Caddyfile.internal-ca:/etc/caddy/Caddyfile:ro
+        {services: {caddy: {volumes: [
+        "/mnt/tank/ai/appdata/caddy/Caddyfile.internal-ca:/etc/caddy/Caddyfile:ro"]}}}
         EOF
 
-    Compose merges volume entries by their target path, so this entry replaces the release's
-    `./Caddyfile:/etc/caddy/Caddyfile:ro` mount.
+    The file is YAML written in flow style, with braces and brackets, so its meaning does not
+    depend on indentation and a copy from the PDF that drops leading spaces writes the same
+    file. Compose merges volume entries by their target path, so this entry replaces the
+    release's `./Caddyfile:/etc/caddy/Caddyfile:ro` mount.
 
 #### Results
 
@@ -249,12 +257,13 @@ Compose merges them before it includes the result. TrueNAS validates the YAML wi
 
 3. Enter the following YAML in **Custom Config**:
 
-        include:
-          - path:
-              - /mnt/tank/ai/stacks/local-agent-stack/stack/edge/compose.yaml
-              - /mnt/tank/ai/appdata/caddy/internal-ca.override.yaml
-            env_file: /mnt/tank/ai/secrets/edge.env
+        include: [{path: [/mnt/tank/ai/stacks/local-agent-stack/stack/edge/compose.yaml,
+        /mnt/tank/ai/appdata/caddy/internal-ca.override.yaml],
+        env_file: /mnt/tank/ai/secrets/edge.env}]
         services: {}
+
+    The YAML is in flow style, with braces and brackets, so a copy from the PDF that drops
+    leading spaces still works. It is the plain YAML above with a second file under `path`.
 
 4. Click **Save**.
 
@@ -289,8 +298,8 @@ Compose merges them before it includes the result. TrueNAS validates the YAML wi
         stack = "edge"
         overrides = ["/mnt/tank/ai/appdata/caddy/internal-ca.override.yaml"]
 
-    `deploy.py apply` then writes the same two-path YAML as step 3, followed by its content
-    hashes, and keeps the override. Check what `deploy.py` plans for the app:
+    `deploy.py apply` then writes the same configuration as step 3, in block style, followed by
+    its content hashes, and keeps the override. Check what `deploy.py` plans for the app:
 
         cd ~/local-agent-stack
         ~/.local/share/local-agent-stack/deploy-venv/bin/python tools/deploy.py \
@@ -480,7 +489,9 @@ Test each tool against `https://llm.lab.home.arpa` before you rely on it.
 
     - In the web interface: go to **Apps** > **Installed**, select `ai-edge`, click **Edit**,
       replace **Custom Config** with the four lines of `stack/edge/truenas-app.yaml`, and click
-      **Save**:
+      **Save**. Copy the lines from the file in your clone on the workstation,
+      `~/local-agent-stack/stack/edge/truenas-app.yaml`, not from this PDF: a PDF viewer can drop
+      their leading spaces, which YAML depends on. The file reads:
 
         {{ include stack/edge/truenas-app.yaml }}
 

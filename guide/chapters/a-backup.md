@@ -272,8 +272,11 @@ replaces a good dump. The jobs run at 23:30, before the 00:00 snapshot of `tank/
 The commands are longer than one line, and the **Command** field of the web interface is a single
 line: a line break pasted into it changes the command. Create the jobs from the shell through the
 TrueNAS API instead (`midclt call cronjob.create`). The program below assembles each command from
-short pieces, so it copies exactly at any line break, and updates a job that already exists with
-the same description (`cronjob.update`), so running it again corrects a job created by hand.
+short pieces, and no line of it depends on its indentation, so a copy from the PDF that drops
+the leading spaces stores the same commands. It updates a job that already exists with the same
+description (`cronjob.update`), so running it again corrects a job created by hand. If a copy is
+damaged in another way, the program stops with a Python error before it writes anything; copy
+the block again.
 
 Table: Cron jobs for the database dumps
 
@@ -288,43 +291,27 @@ Table: Cron jobs for the database dumps
    standard input, from the here-document that ends at `EOF`:
 
         sudo python3 - <<'EOF'
-        import json
-        import subprocess
-
+        import json, subprocess
         D = "/mnt/tank/ai/appdata/pg-dumps/"
         JOBS = {
-            "pg_dump litellm-db": (
-                "docker exec litellm-db pg_dump -U litellm -d litellm -Fc"
-                " > " + D + "litellm-db.dump.tmp"
-                " && mv " + D + "litellm-db.dump.tmp " + D + "litellm-db.dump"
-            ),
-            "pg_dump pgvector": (
-                "docker exec pgvector pg_dump -U openwebui -d openwebui -Fc"
-                " > " + D + "pgvector.dump.tmp"
-                " && mv " + D + "pgvector.dump.tmp " + D + "pgvector.dump"
-            ),
-        }
-
-
-        def midclt(method, *args):
-            cmd = ["midclt", "call", method] + [json.dumps(a) for a in args]
-            out = subprocess.run(cmd, check=True, capture_output=True, text=True)
-            return json.loads(out.stdout)
-
-
-        existing = {j["description"]: j["id"] for j in midclt("cronjob.query")}
-        for desc, command in JOBS.items():
-            data = {
-                "description": desc, "command": command, "user": "root",
-                "enabled": True, "stdout": True, "stderr": False,
-                "schedule": {"minute": "30", "hour": "23", "dom": "*",
-                             "month": "*", "dow": "*"},
-            }
-            if desc in existing:
-                job = midclt("cronjob.update", existing[desc], data)
-            else:
-                job = midclt("cronjob.create", data)
-            print(job["id"], job["description"])
+        "pg_dump litellm-db": (
+        "docker exec litellm-db pg_dump -U litellm -d litellm -Fc"
+        " > " + D + "litellm-db.dump.tmp"
+        " && mv " + D + "litellm-db.dump.tmp " + D + "litellm-db.dump"),
+        "pg_dump pgvector": (
+        "docker exec pgvector pg_dump -U openwebui -d openwebui -Fc"
+        " > " + D + "pgvector.dump.tmp"
+        " && mv " + D + "pgvector.dump.tmp " + D + "pgvector.dump")}
+        mid = lambda *a: json.loads(subprocess.run(
+        ["midclt", "call", a[0], *[json.dumps(x) for x in a[1:]]],
+        check=True, capture_output=True, text=True).stdout)
+        old = {j["description"]: j["id"] for j in mid("cronjob.query")}
+        when = {"minute": "30", "hour": "23", "dom": "*", "month": "*", "dow": "*"}
+        new = [{"description": d, "command": c, "user": "root", "enabled": True,
+        "stdout": True, "stderr": False, "schedule": when} for d, c in JOBS.items()]
+        done = [mid("cronjob.update", old[j["description"]], j)
+        if j["description"] in old else mid("cronjob.create", j) for j in new]
+        print("\n".join(str(j["id"]) + " " + j["description"] for j in done))
         EOF
 
     The program prints the ID and the description of each job, for example:
@@ -518,9 +505,10 @@ dump, one dataset from a snapshot, and only then the replica.
 
 !!! caution
     A rollback or a database restore discards every change made after the restore point. Before
-    you start, take a manual snapshot of the dataset you are about to change, for example
-    `sudo zfs snapshot tank/ai/appdata/litellm-db@before-restore`, so that you can return to the
-    current state.
+    you start, take a manual snapshot of the dataset you are about to change, so that you can
+    return to the current state. For example, for the LiteLLM database:
+
+        sudo zfs snapshot tank/ai/appdata/litellm-db@before-restore
 
 ### Restore files from a snapshot
 
@@ -661,8 +649,10 @@ name. Restore into a new location first, then copy or move the data into place.
 
         sudo zfs list -r -o name,used,readonly tank/restore/ai
 
-    If `readonly` is `on` for a dataset you need to change, turn it off, for example
-    `sudo zfs set readonly=off tank/restore/ai/rag-docs`.
+    If `readonly` is `on` for a dataset you need to change, turn it off, for example for the
+    documents:
+
+        sudo zfs set readonly=off tank/restore/ai/rag-docs
 
 5. Copy the data you need into place with the apps stopped, for example the documents:
 
@@ -679,11 +669,14 @@ To rebuild a server from scratch, work in this order: install TrueNAS 25.10 and 
 configuration file (**System** > **Advanced Settings** > **Manage Configuration** > **Upload
 File**), which brings back the users, API keys, share, tunable, init script and tasks; create the
 pool `tank` with the datasets `tank/ai` and `tank/ai/models` (Chapter 3); restore the replica as in
-steps 1 to 4; move each restored dataset into place, for example
-`sudo zfs rename tank/restore/ai/appdata tank/ai/appdata`, and turn `readonly` off; create the
-`ai-net` network ([Create the shared Docker network](#create-the-shared-docker-network)); then
-download the models ([Download the model files](#download-the-model-files)) and install the apps
-in the order of Chapters 4 to 6: `ai-inference`, `ai-edge`, then `ai-rag` and `ai-web`.
+steps 1 to 4; move each restored dataset into place with `zfs rename`, as below, and turn
+`readonly` off; create the `ai-net` network
+([Create the shared Docker network](#create-the-shared-docker-network)); then download the models
+([Download the model files](#download-the-model-files)) and install the apps in the order of
+Chapters 4 to 6: `ai-inference`, `ai-edge`, then `ai-rag` and `ai-web`. For example, to move the
+restored `appdata` dataset into place:
+
+    sudo zfs rename tank/restore/ai/appdata tank/ai/appdata
 
 ## Test restores
 

@@ -468,8 +468,8 @@ Discussions and the labels.
 
         python3 - <<'EOF' |
         import json
-        for l in json.load(open(".github/labels.json")):
-            print(l["name"], l["color"], l["description"], sep="\t")
+        [print(l["name"], l["color"], l["description"], sep="\t")
+         for l in json.load(open(".github/labels.json"))]
         EOF
           while IFS=$'\t' read -r name color description; do
             gh label create "$name" --color "$color" --description "$description" --force
@@ -486,12 +486,15 @@ Discussions and the labels.
 
 7. List the Discussions categories.
 
-        gh api graphql -f o=<owner> -f r=<repo> -f query='
-          query($o: String!, $r: String!) {
-            repository(owner: $o, name: $r) {
-              discussionCategories(first: 20) { nodes { name } }
-            }
-          }'
+        q=$(cat <<'EOF'
+        query($o: String!, $r: String!) {
+          repository(owner: $o, name: $r) {
+            discussionCategories(first: 20) { nodes { name } }
+          }
+        }
+        EOF
+        )
+        gh api graphql -f o=<owner> -f r=<repo> -f query="$q"
 
     The output lists the categories, including **Announcements** and **Show and tell**.
 

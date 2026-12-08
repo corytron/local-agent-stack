@@ -440,20 +440,46 @@ needs, such as the NVIDIA driver for another GPU app.
 
 Chapter 3 created a Post Init task with the description `GPU persistence mode`, which sets
 persistence mode and the power limit at every boot and writes what it did to `/var/log/gpu.log`.
-Delete the task and its log. You can delete the task in the web interface instead: on the
-**Init/Shutdown Scripts** card of **System** > **Advanced Settings**, delete the entry
-`GPU persistence mode`, then continue with step 3.
+Delete the task and its log.
+
+The program in step 1 finds the task the same way as Chapter 3 does: the Post Init command task
+with the description `GPU persistence mode`, or, when there is none, every Post Init command task
+whose command contains `nvidia`, such as a task set up from an earlier release of this guide. It
+only lists what it finds; it changes nothing. No line of it depends on its indentation, so a copy
+from the PDF that drops the leading spaces still works. If a copy is damaged in another way, it
+stops with a Python error; copy the block again.
+
+You can delete the task in the web interface instead: on the **Init/Shutdown Scripts** card of
+**System** > **Advanced Settings**, delete the entry `GPU persistence mode`, then continue with
+step 3.
 
 #### Steps
 
-1. In **System** > **Shell**, find the task's ID:
+1. In **System** > **Shell**, list the task. Copy the whole block, from the first line to `EOF`:
 
-        sudo midclt call initshutdownscript.query '[["comment", "=", "GPU persistence mode"]]'
+        sudo python3 - <<'EOF'
+        import json, subprocess
+        q = subprocess.run(["midclt", "call", "initshutdownscript.query"],
+        check=True, capture_output=True, text=True).stdout
+        ts = sorted(json.loads(q), key=lambda t: t["id"])
+        ts = [t for t in ts if (t.get("when"), t.get("type")) == ("POSTINIT", "COMMAND")]
+        mine = [t for t in ts if t.get("comment") == "GPU persistence mode"]
+        mine = mine or [t for t in ts if "nvidia" in (t.get("command") or "")]
+        print("\n".join(str(t["id"]) + " " + repr(t.get("comment")) + " "
+        + (t.get("command") or "")[:40] for t in mine) or "No task found")
+        EOF
 
-    The output is a list with one entry. Note the number after `"id":`. An empty list, `[]`,
-    means that no such task exists; continue with step 3.
+    The program prints one line for each task it finds: the ID, the description and the first 40
+    characters of the command, for example:
 
-2. Delete the task, replacing `<id>` with that number:
+        5 'GPU persistence mode' i=0;until timeout 10 nvidia-smi -L||[ $i
+
+    `No task found` means that no such task exists; continue with step 3. A line whose
+    description is not `GPU persistence mode` is a Post Init task that calls the NVIDIA tools;
+    check in the **Init/Shutdown Scripts** card that it is a copy of this guide's task before you
+    delete it.
+
+2. Delete each task that step 1 listed, replacing `<id>` with its ID:
 
         sudo midclt call initshutdownscript.delete <id>
 
@@ -463,11 +489,9 @@ Delete the task and its log. You can delete the task in the web interface instea
 
         sudo rm -f /var/log/gpu.log
 
-4. Verify that the task is gone:
+4. Verify that the task is gone: run the program of step 1 again.
 
-        sudo midclt call initshutdownscript.query '[["comment", "=", "GPU persistence mode"]]'
-
-    The output is `[]`.
+    The output is `No task found`.
 
     Persistence mode and any power limit stay in effect until the next restart, then return to the
     defaults.
@@ -591,12 +615,14 @@ The home directory of `truenas_admin` holds no file of the stack.
 3. Check that the tunable and the cron jobs are gone: the **Sysctl** and **Cron Jobs** cards of
    **System** > **Advanced Settings** list no entry of the stack.
 
-4. Check that the GPU persistence mode task is gone and did not run at this boot:
+4. Check that the GPU persistence mode task is gone and did not run at this boot. Run the
+   program of step 1 of
+   [Remove the GPU persistence mode task](#remove-the-gpu-persistence-mode-task) again, then
+   check for the log file:
 
-        sudo midclt call initshutdownscript.query '[["comment", "=", "GPU persistence mode"]]'
-        ls /var/log/gpu.log
+        sudo ls /var/log/gpu.log
 
-    The first command prints `[]`. The second reports that the file does not exist. The
+    The program prints `No task found`, and `ls` reports that the file does not exist. The
     **Init/Shutdown Scripts** card of **System** > **Advanced Settings** lists no entry of the
     stack.
 

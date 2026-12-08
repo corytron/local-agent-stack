@@ -85,18 +85,39 @@ background: the Docker command-line tools in particular are installed without Do
 
 Table: Software on the workstation
 
-| Software | Needed for | Check |
-|---|---|---|
-| `git`, `curl`, `tar`, `openssl` | The clone, `install.sh` and the certificate checks | `git --version` |
-| Python 3.11 or later | `tools/secrets.py` (Chapter 3 and this chapter), `smoke.py` and `eval.py` (Chapter 9), `deploy.py` (Chapter 10) | `python3 --version` |
-| Node.js 20.6 or later, with npm | The SSH tool (`ssh-mcp`), and Claude Code if you install it with npm | `node --version` |
-| Docker CLI with the Compose plugin, without Docker Engine | `deploy.py` (Chapter 10), which compares the images that the apps run with those of the release by running `docker compose config --images` on the workstation | `docker compose version` |
-| GitHub CLI (`gh`) | The project workflow (Chapter 8) and the optional provenance checks of the images (Chapters 5 and 6) | `gh --version` |
+| Software | Needed for |
+|---|---|
+| `git`, `curl`, `tar`, `openssl` | The clone, `install.sh` and the certificate checks |
+| Python 3.11 or later | `tools/secrets.py` (Chapter 3 and this chapter), `smoke.py` and `eval.py` (Chapter 9), `deploy.py` (Chapter 10) |
+| Node.js 20.6 or later, with npm | The SSH tool (`ssh-mcp`), and Claude Code if you install it with npm |
+| Docker CLI with the Compose plugin, without Docker Engine | `deploy.py` (Chapter 10), which compares the images that the apps run with those of the release by running `docker compose config --images` on the workstation |
+| GitHub CLI (`gh`) | The project workflow (Chapter 8) and the optional provenance checks of the images (Chapters 5 and 6) |
 
-On Ubuntu, install any of the first four that is missing with `sudo apt install git curl openssl`;
-the `python3` of Ubuntu 24.04 and 26.04 is recent enough. On macOS, if `python3 --version` reports
-a version below 3.11, install a current one with Homebrew (`brew install python`). Chapter 8
-installs `gh`.
+Check what is installed; each command prints a version, or fails when the software is missing:
+
+```
+git --version
+python3 --version
+node --version
+docker compose version
+gh --version
+```
+
+On Ubuntu, install any of the first four that is missing; the `python3` of Ubuntu 24.04 and
+26.04 is recent enough:
+
+```
+sudo apt install git curl openssl
+```
+
+On macOS, if `python3 --version` reports a version below 3.11, install a current one with
+Homebrew:
+
+```
+brew install python
+```
+
+Chapter 8 installs `gh`.
 
 ### Install Node.js and npm
 
@@ -310,8 +331,15 @@ tool never replaces an existing file.
       `. _ ~ + / = : @ % , -`; the tool refuses any other value, because a shell reads the file.
 
     If this workstation has no copy of `web.env`, let the tool prompt for all three values instead
-    of `--share`: `--ask LAB_DOMAIN --ask MCP_HUB_TOKEN --ask LOCAL_LLM_KEY`. Read the hub token on
-    TrueNAS with `sudo sed -n 's/^MCP_HUB_TOKEN=//p' /mnt/tank/ai/secrets/web.env`.
+    of `--share`:
+
+        python3 tools/secrets.py gen client \
+            --ask LAB_DOMAIN --ask MCP_HUB_TOKEN --ask LOCAL_LLM_KEY \
+            -o ~/.config/local-agent-stack/client.env
+
+    Read the hub token on TrueNAS with:
+
+        sudo sed -n 's/^MCP_HUB_TOKEN=//p' /mnt/tank/ai/secrets/web.env
 
 5. Verify the mode of the file:
 
@@ -532,8 +560,10 @@ running.
 - Do not run `opencode service start`, `opencode serve` or `opencode pair` on a workstation.
 - Never run `opencode pair --remote`. It exposes the server through an internet tunnel, which
   breaks the stack's LAN-only design.
-- After you exit OpenCode, no OpenCode process remains. Check it with `pgrep -l opencode`, which
-  prints nothing.
+- After you exit OpenCode, no OpenCode process remains. Check it with the following command,
+  which prints nothing:
+
+        pgrep -l opencode
 
 The Mac and the Windows VM therefore do not attach to a server on `c4dev`. They run their own CLI,
 or you log in to `c4dev` over SSH and start `opencode` there
@@ -1226,8 +1256,10 @@ indexed (Chapter 6).
 
 1. In the session, test web search:
 
-        Use searxng_web_search to search for "llama.cpp GitHub repository"; list three URLs.
+        Use the searxng_web_search tool to search for "llama.cpp GitHub repository"
+        and list the first three result URLs.
 
+    The prompt is one line, broken here for printing: enter it on one line.
     The session shows a call to `searxng_web_search`, and the answer lists URLs from the results.
 
 2. Test the fetch tool:
@@ -1244,8 +1276,10 @@ indexed (Chapter 6).
 
 4. Ask a question that one of your indexed documents answers:
 
-        Use search_knowledge_base to find <a phrase from your documents>; name its file.
+        Use the search_knowledge_base tool to find <a phrase from one of your documents>,
+        and name the file it comes from.
 
+    The prompt is one line, broken here for printing: enter it on one line.
     The session shows a call to `search_knowledge_base`, and the answer names the document.
 
 #### Results
@@ -1576,10 +1610,14 @@ Table: Limits of Claude Code with the local gateway
 
 - Claude Code is installed on the workstation. If it is not, install it with npm
   ([Install Node.js and npm](#install-nodejs-and-npm)) and pin the version you test:
-  `npm install -g @anthropic-ai/claude-code@<version>`. If npm reports `EACCES` for its global
-  directory, do not use `sudo`; set a prefix in your home directory first with
-  `npm config set prefix ~/.local`, so that the command goes to `~/.local/bin`, which the profile
-  block puts on `PATH`.
+
+        npm install -g @anthropic-ai/claude-code@<version>
+
+    If npm reports `EACCES` for its global directory, do not use `sudo`; set a prefix in your
+    home directory first, so that the command goes to `~/.local/bin`, which the profile block
+    puts on `PATH`, then run the install again:
+
+        npm config set prefix ~/.local
 - The workstation's LiteLLM key allows `local-opus`, `local-sonnet` and `local-haiku`.
 - `claude-local` is linked into `~/.local/bin` ([Run the installer](#run-the-installer)).
 
@@ -1671,10 +1709,12 @@ cannot see an image, check the projector with
   it. If you installed with `--no-shell-rc` and did not add the block, export the token alone in
   that shell, without printing it:
 
-        export MCP_HUB_TOKEN="$(sed -n 's/^MCP_HUB_TOKEN=//p' \
-            ~/.config/local-agent-stack/client.env)"
+        f=~/.config/local-agent-stack/client.env
+        export MCP_HUB_TOKEN="$(sed -n 's/^MCP_HUB_TOKEN=//p' "$f")"
 
-    Check it with `echo "${MCP_HUB_TOKEN:+token-set}"`, which prints `token-set`.
+    Check it with the following command, which prints `token-set`:
+
+        echo "${MCP_HUB_TOKEN:+token-set}"
 
 #### About this task
 

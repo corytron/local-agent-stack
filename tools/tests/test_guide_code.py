@@ -1,7 +1,8 @@
 """Unit tests of the code-block rules of tools/guide/build.py (docs/code-blocks-design.md, #39).
 
-The source check (R1, R6), the span wrapping of code lines (R4) and the check of the printed
-text (R5, R6) run on synthetic input; no Chromium is needed. The tests that render Markdown or
+The source check (R1, R6, R7), the span wrapping of code lines (R4) and of inline code (R8), the
+check-block label (R9) and the checks of the printed text (R5, R6, R8) run on synthetic input; no
+Chromium or poppler is needed. The tests that render Markdown or
 run the command line are skipped where python3-markdown or python3-yaml is missing.
 """
 
@@ -225,6 +226,323 @@ class TestIncludeFence(unittest.TestCase):
         self.assertIn("        ```", nested.split("\n"))
 
 
+class TestPythonColons(unittest.TestCase):
+    """R7: no Python block statement in a here-document or a python3 -c argument."""
+
+    def bad(self, text):
+        return build.python_colon_lines(textwrap.dedent(text).strip("\n").split("\n"))
+
+    def test_heredoc_from_stdin(self):
+        got = self.bad(
+            """
+            W="$W" python3 - <<'EOF'
+            import os
+            if not os.environ["W"].isdigit():
+                raise SystemExit("no")
+            # a comment ends with a colon:
+            print({"a": 1})
+            EOF
+            echo done:
+            """
+        )
+        self.assertEqual(got, [2])
+
+    def test_interpreter_forms(self):
+        for opener in ["sudo docker exec -i litellm python3 - <<'EOF'", "python3 -I - <<EOF", "python <<-EOF"]:
+            with self.subTest(opener=opener):
+                self.assertEqual(self.bad(f"{opener}\nfor x in y:\n  print(x)\nEOF\n"), [1])
+
+    def test_pipe_after_the_heredoc(self):
+        text = """
+            python3 - <<'EOF' |
+            for l in [1]:
+                print(l)
+            EOF
+              while read -r a; do
+                echo "$a"
+              done
+            """
+        self.assertEqual(self.bad(text), [1])
+
+    def test_data_heredocs_are_not_python(self):
+        text = """
+            cat <<'EOF' > notes.txt
+            Steps:
+            EOF
+            python3 tools/deploy.py plan <<'EOF'
+            key: value
+            nested:
+              a: 1
+            EOF
+            curl -d @- https://x/ <<'EOF' | python3 -c "import json, sys; print(1)"
+            {"a":
+             1}
+            EOF
+            """
+        self.assertEqual(self.bad(text), [])
+
+    def test_python_file_written_by_cat(self):
+        self.assertEqual(self.bad("cat > tool.py <<'EOF'\ndef f():\n    pass\nEOF\n"), [1])
+
+    def test_variable_run_by_python_c(self):
+        text = """
+            py=$(cat <<'EOF'
+            import json, sys
+            for m in json.load(sys.stdin):
+                print(m)
+            EOF
+            )
+            curl -sS https://x/ | python3 -c "$py"
+            other=$(cat <<'EOF'
+            label:
+            EOF
+            )
+            """
+        self.assertEqual(self.bad(text), [2])
+
+    def test_python_c_argument_over_lines(self):
+        text = """
+            curl -sS https://x/ |
+              python3 -c 'import json, sys
+            for k in json.load(sys.stdin):
+                print(k)'
+            python3 -I \\
+                -c "import json; d = {'a': 1}; \\
+                print(d['a'])"
+            python3 -c "if True: print(1)"
+            """
+        self.assertEqual(self.bad(text), [2])
+
+    def test_flat_python_passes(self):
+        text = """
+            python3 - <<'EOF'
+            import json, os, subprocess
+            w = os.environ.get("W", "")
+            assert w.isdigit(), "Set W to a whole number of watts first."
+            old = [t for t in json.loads("[]")
+                   if t.get("comment") == "x"]
+            print("Updated" if old else "Created")
+            EOF
+            """
+        self.assertEqual(self.bad(text), [])
+
+    def test_source_check_names_file_and_line(self):
+        lines = ["python3 - <<'EOF'", "for x in y:", "    print(x)", "EOF"]
+        problems = build.check_block_lines("guide/chapters/x.md", [block(lines, first=40)])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("x.md:41:", problems[0])
+        self.assertIn("R7", problems[0])
+
+
+class TestCheckBlocks(unittest.TestCase):
+    """R9: a ```check block carries a label and is checked like any written block."""
+
+    RAW = textwrap.dedent(
+        """\
+        1. Look:
+
+            ```check
+            i=0;until timeout 10 nvidia-smi -L
+            ```
+
+        2. Run:
+
+            ```
+            sudo nvidia-smi -pm 1
+            ```
+        """
+    )
+
+    def test_located_as_check(self):
+        got = build.locate_blocks(self.RAW, [["i=0;until timeout 10 nvidia-smi -L"], ["sudo nvidia-smi -pm 1"]])
+        self.assertEqual([b["kind"] for b in got], ["code", "code"])
+        self.assertEqual([b["check"] for b in got], [True, False])
+
+    def test_label_and_text(self):
+        out, _ = build.code_html({**block(["a -pm 1"]), "check": True})
+        self.assertIn('<pre class="code check">', out)
+        self.assertIn(f'<p class="check-label">{build.CHECK_LABEL}</p>', out)
+        self.assertEqual(build.CHECK_LABEL, "For checking, not for copying")
+        pre = out[out.index("<pre") :]
+        self.assertEqual(text_of(pre), "a -pm 1")
+        plain, _ = build.code_html(block(["a -pm 1"]))
+        self.assertNotIn("check", plain)
+
+    def test_check_block_lines_are_still_checked(self):
+        b = {**block(["x" * 100], first=5), "check": True}
+        self.assertEqual(len(build.check_block_lines("x.md", [b])), 1)
+
+
+class TestInlineCode(unittest.TestCase):
+    """R8: inline code tokens cannot break; long ones are flagged; the PDF check finds breaks."""
+
+    def test_inline_spans_keep_the_text(self):
+        body = (
+            "<p>Run <code>sudo rm /mnt/a/llama-swap/config.yaml  b</code> and"
+            " <code>a &lt; b\nc</code>.</p><pre><code>keep -pm 1\n</code></pre>"
+        )
+        out = build.inline_html(body)
+        self.assertIn('<code class="inl"><span class="t">sudo</span> <span class="t">rm</span>', out)
+        self.assertIn("<pre><code>keep -pm 1\n</code></pre>", out)
+        self.assertEqual(text_of(out), "Run sudo rm /mnt/a/llama-swap/config.yaml  b and a < b c.keep -pm 1\n")
+        self.assertNotIn('<span class="t"> ', out)
+
+    def test_tokens_from_the_source(self):
+        raw = textwrap.dedent(
+            """\
+            Run `tools/setup-checks.sh` once, then
+            `a-b c/d`.
+
+                echo `not-inline`
+
+            | Key | Value |
+            |---|---|
+            | x | `python3-venv` |
+            """
+        )
+        blocks = [{"kind": "code", "linenos": [4], "lines": ["echo `not-inline`"]}]
+        got = build.inline_tokens(raw, blocks)
+        self.assertEqual(
+            [(t["line"], t["token"], t["cell"]) for t in got],
+            [(1, "tools/setup-checks.sh", False), (2, "a-b", False), (2, "c/d", False), (8, "python3-venv", True)],
+        )
+
+    def test_long_tokens_warn_by_place(self):
+        tokens = [
+            {"line": 3, "token": "p" * build.INLINE_LIMIT, "cell": False},
+            {"line": 4, "token": "q" * (build.INLINE_LIMIT + 1), "cell": False},
+            {"line": 5, "token": "r" * (build.INLINE_CELL_LIMIT + 1), "cell": True},
+        ]
+        got = build.check_inline_lines("guide/chapters/x.md", tokens)
+        self.assertEqual(len(got), 2)
+        self.assertIn("x.md:4:", got[0])
+        self.assertIn("x.md:5:", got[1])
+        self.assertIn("table cell", got[1])
+
+
+def xml_page(number, runs, width=892):
+    """A pdftohtml -xml page: runs are (top, left, text, font) with font 0 Lato and 1 mono."""
+    texts = "".join(
+        f'<text top="{t}" left="{x}" width="{len(s) * 7}" height="14" font="{f}">{html.escape(s)}</text>\n'
+        for t, x, s, f in runs
+    )
+    return (
+        f'<page number="{number}" position="absolute" top="0" left="0" height="1262" width="{width}">\n{texts}</page>\n'
+    )
+
+
+FONTS = (
+    '<fontspec id="0" size="13" family="AAAAAA+Lato" color="#000000"/>\n'
+    '<fontspec id="1" size="13" family="DAAAAA+LiberationMono" color="#000000"/>\n'
+)
+
+
+def xml_doc(*pages):
+    return '<?xml version="1.0"?>\n<pdf2xml>' + FONTS + "".join(pages) + "</pdf2xml>"
+
+
+class TestInlinePrinted(unittest.TestCase):
+    TOKENS = [{"line": 65, "token": "tools/setup-checks.sh", "cell": True}]
+
+    def check(self, xml, tokens=None, code_lines=frozenset()):
+        runs = build.mono_runs(xml)
+        return build.check_inline_printed("guide/chapters/02-planning.md", runs, tokens or self.TOKENS, set(code_lines))
+
+    def test_mono_runs_join_and_skip_prose(self):
+        xml = xml_doc(xml_page(3, [(100, 60, "Run ", 0), (100, 88, "tools/", 1), (100, 130, "setup", 1)]))
+        runs = build.mono_runs(xml)
+        self.assertEqual([(r["page"], r["text"]) for r in runs], [(3, "tools/setup")])
+
+    def test_intact_token_passes(self):
+        xml = xml_doc(xml_page(28, [(600, 60, "Run ", 0), (600, 100, "tools/setup-checks.sh", 1)]))
+        self.assertEqual(self.check(xml), [])
+
+    def test_broken_token_fails_with_line_and_page(self):
+        xml = xml_doc(
+            xml_page(28, [(600, 400, "tools/setup-", 1), (600, 500, "a later column", 0), (617, 400, "checks.sh", 1)])
+        )
+        problems = self.check(xml)
+        self.assertTrue(any("02-planning.md:65:" in p and "page 28" in p for p in problems), problems)
+
+    def test_break_across_a_page(self):
+        xml = xml_doc(xml_page(28, [(1180, 300, "/mnt/a/llama-", 1)]), xml_page(29, [(60, 60, "swap/x.yaml", 1)]))
+        tokens = [{"line": 9, "token": "/mnt/a/llama-swap/x.yaml", "cell": False}]
+        problems = self.check(xml, tokens)
+        self.assertTrue(any(":9:" in p and "breaks after" in p and "page 28" in p for p in problems), problems)
+
+    def test_missing_token_fails(self):
+        xml = xml_doc(xml_page(28, [(600, 60, "something-else", 1)]))
+        problems = self.check(xml)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("not printed intact", problems[0])
+
+    def test_code_block_lines_are_not_inline(self):
+        xml = xml_doc(
+            xml_page(
+                28,
+                [(600, 60, "echo tools/setup-", 1), (617, 60, "checks.sh", 1), (700, 60, "tools/setup-checks.sh", 1)],
+            )
+        )
+        self.assertEqual(self.check(xml, code_lines={"echo tools/setup-", "checks.sh"}), [])
+
+    def test_a_different_word_on_the_next_line_is_not_a_break(self):
+        xml = xml_doc(
+            xml_page(
+                28,
+                [
+                    (600, 100, "Run ", 0),
+                    (600, 400, "nvidia-smi -", 1),
+                    (617, 60, "sudo midclt call", 1),
+                    (617, 300, "x", 0),
+                ],
+            )
+        )
+        tokens = [{"line": 7, "token": "-s", "cell": False}, {"line": 8, "token": "nvidia-smi", "cell": False}]
+        self.assertEqual(self.check(xml, tokens), [])
+
+    def test_two_spans_meeting_at_a_line_end_are_not_a_break(self):
+        xml = xml_doc(
+            xml_page(
+                254,
+                [(600, 400, "stack/", 1), (617, 400, "web", 1), (617, 430, "or edge", 0), (700, 60, "stack/web", 1)],
+            )
+        )
+        one = [{"line": 122, "token": "stack/web", "cell": False}]
+        both = [*one, {"line": 120, "token": "stack/", "cell": False}, {"line": 122, "token": "web", "cell": False}]
+        runs = build.mono_runs(xml)
+        self.assertEqual(build.check_inline_printed("x.md", runs, both, set()), [])
+        self.assertEqual(len(build.check_inline_printed("x.md", runs, one, set())), 1)
+
+    def test_wrapped_listing_line_is_not_inline_code(self):
+        line = "    image: ghcr.io/corytron/local-agent-stack-caddy:2.11.9@sha256:" + "ab" * 32
+        xml = xml_doc(
+            xml_page(
+                92,
+                [
+                    (590, 67, "image: ghcr.io/corytron/local-agent-stack-", 1),
+                    (607, 95, line.split("stack-")[1], 1),
+                    (700, 60, "ghcr.io/corytron/local-agent-stack-caddy", 1),
+                    (700, 400, "is the image", 0),
+                ],
+            )
+        )
+        tokens = [{"line": 3, "token": "ghcr.io/corytron/local-agent-stack-caddy", "cell": False}]
+        self.assertEqual(self.check(xml, tokens, code_lines={build.norm(line)}), [])
+
+    def test_trailing_space_does_not_count_at_the_margin(self):
+        # 25 characters of 7 units from 680 end at 855; without the 4 trailing spaces, at 827
+        xml = xml_doc(xml_page(28, [(600, 680, "tools/setup-checks.sh" + " " * 4, 1)]))
+        runs = build.mono_runs(xml)
+        self.assertLess(runs[0]["right"], runs[0]["edge"])
+        self.assertEqual(self.check(xml), [])
+
+    def test_past_the_margin_fails(self):
+        xml = xml_doc(xml_page(28, [(600, 700, "tools/setup-checks.sh", 1)]))  # ends at 847, margin 832
+        problems = self.check(xml)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("02-planning.md:65: code runs past the right margin on page 28", problems[0])
+
+
 @unittest.skipUnless(have("markdown") and have("yaml"), "python3-markdown and python3-yaml are not installed")
 class TestRenderAndCommandLine(unittest.TestCase):
     CHAPTER = textwrap.dedent(
@@ -285,6 +603,46 @@ class TestRenderAndCommandLine(unittest.TestCase):
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("over the limit of 88", bad.stderr)
         self.assertEqual(good.returncode, 0, good.stderr)
+
+    def test_check_lines_fails_on_python_blocks(self):
+        chapter = textwrap.dedent(
+            """\
+            title: Test
+
+            # Test
+
+            ## Topic
+
+            1. Run:
+
+                    python3 - <<'EOF'
+                    for x in [1]:
+                        print(x)
+                    EOF
+
+            2. Check `tools/setup-checks.sh`:
+
+                ```check
+                Enabled, W.00 W
+                ```
+            """
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "y.md")
+            path.write_text(chapter, encoding="utf-8")
+            ch = build.render_chapter(str(path))
+            run = subprocess.run(
+                [sys.executable, "-I", str(BUILD), "--check-lines", str(path)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("y.md:10: Python line ends in ':'", run.stderr)
+        self.assertIn('<code class="inl"><span class="t">tools/setup-checks.sh</span></code>', ch["html"])
+        self.assertIn('<pre class="code check">', ch["html"])
+        self.assertIn(build.CHECK_LABEL, ch["html"])
+        self.assertEqual([t["token"] for t in ch["inline"]], ["tools/setup-checks.sh"])
 
 
 if __name__ == "__main__":
