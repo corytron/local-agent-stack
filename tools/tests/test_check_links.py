@@ -2,12 +2,18 @@
 
 import importlib.util
 import io
+import os
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+
+# A git hook (pre-push) exports GIT_DIR and friends; the throw-away repositories below must not
+# inherit them, or `git init` and the script under test act on the repository being pushed.
+for _name in [n for n in os.environ if n.startswith("GIT_")]:
+    del os.environ[_name]
 
 TOOLS = Path(__file__).resolve().parent.parent
 
