@@ -85,18 +85,39 @@ background: the Docker command-line tools in particular are installed without Do
 
 Table: Software on the workstation
 
-| Software | Needed for | Check |
-|---|---|---|
-| `git`, `curl`, `tar`, `openssl` | The clone, `install.sh` and the certificate checks | `git --version` |
-| Python 3.11 or later | `tools/secrets.py` (Chapter 3 and this chapter), `smoke.py` and `eval.py` (Chapter 9), `deploy.py` (Chapter 10) | `python3 --version` |
-| Node.js 20.6 or later, with npm | The SSH tool (`ssh-mcp`), and Claude Code if you install it with npm | `node --version` |
-| Docker CLI with the Compose plugin, without Docker Engine | `deploy.py` (Chapter 10), which compares the images that the apps run with those of the release by running `docker compose config --images` on the workstation | `docker compose version` |
-| GitHub CLI (`gh`) | The project workflow (Chapter 8) and the optional provenance checks of the images (Chapters 5 and 6) | `gh --version` |
+| Software | Needed for |
+|---|---|
+| `git`, `curl`, `tar`, `openssl` | The clone, `install.sh` and the certificate checks |
+| Python 3.11 or later | `tools/secrets.py` (Chapter 3 and this chapter), `smoke.py` and `eval.py` (Chapter 9), `deploy.py` (Chapter 10) |
+| Node.js 20.6 or later, with npm | The SSH tool (`ssh-mcp`), and Claude Code if you install it with npm |
+| Docker CLI with the Compose plugin, without Docker Engine | `deploy.py` (Chapter 10), which compares the images that the apps run with those of the release by running `docker compose config --images` on the workstation |
+| GitHub CLI (`gh`) | The project workflow (Chapter 8) and the optional provenance checks of the images (Chapters 5 and 6) |
 
-On Ubuntu, install any of the first four that is missing with `sudo apt install git curl openssl`;
-the `python3` of Ubuntu 24.04 and 26.04 is recent enough. On macOS, if `python3 --version` reports
-a version below 3.11, install a current one with Homebrew (`brew install python`). Chapter 8
-installs `gh`.
+Check what is installed; each command prints a version, or fails when the software is missing:
+
+```
+git --version
+python3 --version
+node --version
+docker compose version
+gh --version
+```
+
+On Ubuntu, install any of the first four that is missing; the `python3` of Ubuntu 24.04 and
+26.04 is recent enough:
+
+```
+sudo apt install git curl openssl
+```
+
+On macOS, if `python3 --version` reports a version below 3.11, install a current one with
+Homebrew:
+
+```
+brew install python
+```
+
+Chapter 8 installs `gh`.
 
 ### Install Node.js and npm
 
@@ -166,7 +187,8 @@ this task installs only the command-line tool and the plugin.
         sudo apt update
         sudo apt install ca-certificates curl
         sudo install -m 0755 -d /etc/apt/keyrings
-        sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+        sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
+            -o /etc/apt/keyrings/docker.asc
         sudo chmod a+r /etc/apt/keyrings/docker.asc
         sudo tee /etc/apt/sources.list.d/docker.sources > /dev/null <<EOF
         Types: deb
@@ -188,7 +210,9 @@ this task installs only the command-line tool and the plugin.
 
         brew install docker docker-compose
         mkdir -p ~/.docker
-        test -e ~/.docker/config.json || printf '{\n  "cliPluginsExtraDirs": ["%s/lib/docker/cli-plugins"]\n}\n' "$(brew --prefix)" > ~/.docker/config.json
+        test -e ~/.docker/config.json ||
+            printf '{\n  "cliPluginsExtraDirs": ["%s/lib/docker/cli-plugins"]\n}\n' \
+            "$(brew --prefix)" > ~/.docker/config.json
 
 4. Check the plugin:
 
@@ -206,7 +230,8 @@ this task installs only the command-line tool and the plugin.
 6. In the clone, read the images of a compose file of the release:
 
         cd ~/local-agent-stack
-        docker compose --env-file stack/edge/edge.env.example -f stack/edge/compose.yaml config --images
+        docker compose --env-file stack/edge/edge.env.example \
+            -f stack/edge/compose.yaml config --images
 
     The output is two lines, the images of the edge app with their digests:
     `ghcr.io/corytron/local-agent-stack-caddy:2.11.9@sha256:...` and
@@ -290,7 +315,9 @@ tool never replaces an existing file.
 4. Write `client.env`. At the prompt `LOCAL_LLM_KEY:`, paste the key and press Enter. The key is not
    echoed:
 
-        python3 tools/secrets.py gen client --share ~/.config/local-agent-stack/secrets/web.env --ask LOCAL_LLM_KEY -o ~/.config/local-agent-stack/client.env
+        python3 tools/secrets.py gen client \
+            --share ~/.config/local-agent-stack/secrets/web.env --ask LOCAL_LLM_KEY \
+            -o ~/.config/local-agent-stack/client.env
 
     The command ends with `secrets.py: wrote`, the path of the file and `(mode 0600)`.
 
@@ -304,8 +331,15 @@ tool never replaces an existing file.
       `. _ ~ + / = : @ % , -`; the tool refuses any other value, because a shell reads the file.
 
     If this workstation has no copy of `web.env`, let the tool prompt for all three values instead
-    of `--share`: `--ask LAB_DOMAIN --ask MCP_HUB_TOKEN --ask LOCAL_LLM_KEY`. Read the hub token on
-    TrueNAS with `sudo sed -n 's/^MCP_HUB_TOKEN=//p' /mnt/tank/ai/secrets/web.env`.
+    of `--share`:
+
+        python3 tools/secrets.py gen client \
+            --ask LAB_DOMAIN --ask MCP_HUB_TOKEN --ask LOCAL_LLM_KEY \
+            -o ~/.config/local-agent-stack/client.env
+
+    Read the hub token on TrueNAS with:
+
+        sudo sed -n 's/^MCP_HUB_TOKEN=//p' /mnt/tank/ai/secrets/web.env
 
 5. Verify the mode of the file:
 
@@ -316,7 +350,8 @@ tool never replaces an existing file.
 6. Verify that the file sets the three variables and that no placeholder is left, without
    printing the values:
 
-        grep -E -c '^(LAB_DOMAIN|LOCAL_LLM_KEY|MCP_HUB_TOKEN)=' ~/.config/local-agent-stack/client.env
+        grep -E -c '^(LAB_DOMAIN|LOCAL_LLM_KEY|MCP_HUB_TOKEN)=' \
+            ~/.config/local-agent-stack/client.env
         grep -c 'replace-with' ~/.config/local-agent-stack/client.env
         grep -c '^LOCAL_LLM_KEY=sk-' ~/.config/local-agent-stack/client.env
 
@@ -324,7 +359,9 @@ tool never replaces an existing file.
 
 7. Check that `client.env` and `web.env` hold the same domain and the same hub token:
 
-        for v in LAB_DOMAIN MCP_HUB_TOKEN; do grep -h "^$v=" ~/.config/local-agent-stack/secrets/web.env ~/.config/local-agent-stack/client.env | sort -u | wc -l; done
+        for v in LAB_DOMAIN MCP_HUB_TOKEN; do \
+            grep -h "^$v=" ~/.config/local-agent-stack/secrets/web.env \
+            ~/.config/local-agent-stack/client.env | sort -u | wc -l; done
 
     The output is `1` twice.
 
@@ -475,7 +512,8 @@ You know every change the installer will make. Nothing has changed yet.
 
 5. Verify the configuration links:
 
-        ls -l ~/.config/opencode/opencode.jsonc ~/.config/opencode/agents ~/.config/opencode/commands ~/.config/opencode/plugins
+        ls -l ~/.config/opencode/opencode.jsonc ~/.config/opencode/agents \
+            ~/.config/opencode/commands ~/.config/opencode/plugins
 
     `opencode.jsonc` points to `~/local-agent-stack/clients/opencode/opencode.jsonc`. The
     directories hold links to `coordinator.md`, `researcher.md`, `builder.md`, `reviewer.md`,
@@ -483,7 +521,8 @@ You know every change the installer will make. Nothing has changed yet.
 
 6. Verify the environment of the new terminal, without printing the secrets:
 
-        echo "$LAB_DOMAIN $OPENCODE_DISABLE_MODELS_FETCH ${LOCAL_LLM_KEY:+key-set} ${MCP_HUB_TOKEN:+token-set}"
+        echo "$LAB_DOMAIN $OPENCODE_DISABLE_MODELS_FETCH" \
+            "${LOCAL_LLM_KEY:+key-set} ${MCP_HUB_TOKEN:+token-set}"
 
     The output is your domain, `1`, `key-set` and `token-set`.
 
@@ -521,8 +560,10 @@ running.
 - Do not run `opencode service start`, `opencode serve` or `opencode pair` on a workstation.
 - Never run `opencode pair --remote`. It exposes the server through an internet tunnel, which
   breaks the stack's LAN-only design.
-- After you exit OpenCode, no OpenCode process remains. Check it with `pgrep -l opencode`, which
-  prints nothing.
+- After you exit OpenCode, no OpenCode process remains. Check it with the following command,
+  which prints nothing:
+
+        pgrep -l opencode
 
 The Mac and the Windows VM therefore do not attach to a server on `c4dev`. They run their own CLI,
 or you log in to `c4dev` over SSH and start `opencode` there
@@ -983,7 +1024,8 @@ Debian; use the equivalents of your distribution elsewhere.
 
 3. Write the authorized key with its restrictions. Replace the key text with the line you copied:
 
-        echo 'restrict,from="192.0.2.20" ssh-ed25519 AAAA...replace... agent@c4dev' | sudo tee /home/agent/.ssh/authorized_keys > /dev/null
+        echo 'restrict,from="192.0.2.20" ssh-ed25519 AAAA...replace... agent@c4dev' |
+            sudo tee /home/agent/.ssh/authorized_keys > /dev/null
         sudo chown agent:agent /home/agent/.ssh/authorized_keys
         sudo chmod 0600 /home/agent/.ssh/authorized_keys
 
@@ -1214,8 +1256,10 @@ indexed (Chapter 6).
 
 1. In the session, test web search:
 
-        Use the searxng_web_search tool to search for "llama.cpp GitHub repository" and list the first three result URLs.
+        Use the searxng_web_search tool to search for "llama.cpp GitHub repository"
+        and list the first three result URLs.
 
+    The prompt is one line, broken here for printing: enter it on one line.
     The session shows a call to `searxng_web_search`, and the answer lists URLs from the results.
 
 2. Test the fetch tool:
@@ -1232,8 +1276,10 @@ indexed (Chapter 6).
 
 4. Ask a question that one of your indexed documents answers:
 
-        Use the search_knowledge_base tool to find <a phrase from one of your documents>, and name the file it comes from.
+        Use the search_knowledge_base tool to find <a phrase from one of your documents>,
+        and name the file it comes from.
 
+    The prompt is one line, broken here for printing: enter it on one line.
     The session shows a call to `search_knowledge_base`, and the answer names the document.
 
 #### Results
@@ -1403,7 +1449,8 @@ shell.
 
 1. Clone the repository at the release tag:
 
-        git clone --branch <release-tag> https://github.com/corytron/local-agent-stack.git ~/local-agent-stack
+        git clone --branch <release-tag> \
+            https://github.com/corytron/local-agent-stack.git ~/local-agent-stack
 
 2. Create `client.env` as in [Create client.env](#create-clientenv), with these differences:
 
@@ -1414,7 +1461,9 @@ shell.
     - The Mac has no copy of `web.env`. In step 4, take `LAB_DOMAIN` and `MCP_HUB_TOKEN` from the
       `client.env` of `c4dev` over SSH instead, and paste the Mac's key at the prompt:
 
-            python3 tools/secrets.py gen client --share <(ssh <user>@192.0.2.20 cat .config/local-agent-stack/client.env) --ask LOCAL_LLM_KEY -o ~/.config/local-agent-stack/client.env
+            python3 tools/secrets.py gen client \
+                --share <(ssh <user>@192.0.2.20 cat .config/local-agent-stack/client.env) \
+                --ask LOCAL_LLM_KEY -o ~/.config/local-agent-stack/client.env
 
         The shell passes the output of `ssh` to the tool as a file; nothing is written to disk
         except the new `client.env`. Without SSH access to `c4dev`, let the tool prompt for all
@@ -1561,10 +1610,14 @@ Table: Limits of Claude Code with the local gateway
 
 - Claude Code is installed on the workstation. If it is not, install it with npm
   ([Install Node.js and npm](#install-nodejs-and-npm)) and pin the version you test:
-  `npm install -g @anthropic-ai/claude-code@<version>`. If npm reports `EACCES` for its global
-  directory, do not use `sudo`; set a prefix in your home directory first with
-  `npm config set prefix ~/.local`, so that the command goes to `~/.local/bin`, which the profile
-  block puts on `PATH`.
+
+        npm install -g @anthropic-ai/claude-code@<version>
+
+    If npm reports `EACCES` for its global directory, do not use `sudo`; set a prefix in your
+    home directory first, so that the command goes to `~/.local/bin`, which the profile block
+    puts on `PATH`, then run the install again:
+
+        npm config set prefix ~/.local
 - The workstation's LiteLLM key allows `local-opus`, `local-sonnet` and `local-haiku`.
 - `claude-local` is linked into `~/.local/bin` ([Run the installer](#run-the-installer)).
 
@@ -1656,9 +1709,12 @@ cannot see an image, check the projector with
   it. If you installed with `--no-shell-rc` and did not add the block, export the token alone in
   that shell, without printing it:
 
-        export MCP_HUB_TOKEN="$(sed -n 's/^MCP_HUB_TOKEN=//p' ~/.config/local-agent-stack/client.env)"
+        f=~/.config/local-agent-stack/client.env
+        export MCP_HUB_TOKEN="$(sed -n 's/^MCP_HUB_TOKEN=//p' "$f")"
 
-    Check it with `echo "${MCP_HUB_TOKEN:+token-set}"`, which prints `token-set`.
+    Check it with the following command, which prints `token-set`:
+
+        echo "${MCP_HUB_TOKEN:+token-set}"
 
 #### About this task
 
@@ -1678,12 +1734,21 @@ hub servers do not connect.
 
         {
           "mcpServers": {
-            "searxng": { "type": "http", "url": "https://mcp.lab.example.com/servers/searxng/mcp",
-                         "headers": { "Authorization": "Bearer ${MCP_HUB_TOKEN}" } },
-            "fetch":   { "type": "http", "url": "https://mcp.lab.example.com/servers/fetch/mcp",
-                         "headers": { "Authorization": "Bearer ${MCP_HUB_TOKEN}" } },
-            "kb":      { "type": "http", "url": "https://mcp.lab.example.com/servers/kb/mcp",
-                         "headers": { "Authorization": "Bearer ${MCP_HUB_TOKEN}" } }
+            "searxng": {
+              "type": "http",
+              "url": "https://mcp.lab.example.com/servers/searxng/mcp",
+              "headers": { "Authorization": "Bearer ${MCP_HUB_TOKEN}" }
+            },
+            "fetch": {
+              "type": "http",
+              "url": "https://mcp.lab.example.com/servers/fetch/mcp",
+              "headers": { "Authorization": "Bearer ${MCP_HUB_TOKEN}" }
+            },
+            "kb": {
+              "type": "http",
+              "url": "https://mcp.lab.example.com/servers/kb/mcp",
+              "headers": { "Authorization": "Bearer ${MCP_HUB_TOKEN}" }
+            }
           }
         }
 
@@ -1717,7 +1782,9 @@ Claude Code and `curl` connect without any option. This task only confirms it.
 
 1. On the workstation, display the certificate that the gateway serves:
 
-        echo | openssl s_client -connect llm.lab.example.com:443 -servername llm.lab.example.com 2>/dev/null | openssl x509 -noout -subject -issuer -enddate
+        echo | openssl s_client -connect llm.lab.example.com:443 \
+            -servername llm.lab.example.com 2>/dev/null |
+            openssl x509 -noout -subject -issuer -enddate
 
     The subject is `CN=*.lab.example.com`, and the issuer is `O=Let's Encrypt` with no
     `(STAGING)` in its names.
@@ -1756,7 +1823,8 @@ every workstation must trust its root certificate before OpenCode or Claude Code
 3. For Claude Code, which is a Node.js tool, add the certificate file to `client.env`, which the
    profile block exports:
 
-        printf 'NODE_EXTRA_CA_CERTS=%s\n' "$HOME/caddy-root.crt" >> ~/.config/local-agent-stack/client.env
+        printf 'NODE_EXTRA_CA_CERTS=%s\n' "$HOME/caddy-root.crt" \
+            >> ~/.config/local-agent-stack/client.env
 
     Keep `caddy-root.crt` at that path. Open a new terminal afterwards. If you installed with
     `--no-shell-rc`, export the variable in your own profile instead.

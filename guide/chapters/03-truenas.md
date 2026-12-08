@@ -231,100 +231,162 @@ sudo journalctl -u middlewared --since "15 minutes ago"
 
 ## Set persistence mode and the power limit
 
-GPU persistence mode and the power limit both reset at every boot. A **Post Init** command in
+GPU persistence mode and the power limit both reset at every boot. A **Post Init** task in
 TrueNAS sets them again after each start. The RTX 4080 is rated at 320 W total graphics power
-(partner cards can differ). This guide keeps the stock limit by default; the optional task shows
-how to cap it.
+(partner cards can differ). The task always sets a power limit: the card's default limit keeps
+the stock behavior, and a lower value caps it.
 
 ### Add the GPU Post Init command
 
 #### About this task
 
-TrueNAS runs a **Command** type init script with `sh -c` and waits for it for at most its
-**Timeout** in seconds. The command below waits up to 60 seconds for the driver to answer, then turns on
-persistence mode, which keeps the driver initialized between jobs. TrueNAS stores the command in
-its configuration database, so it survives updates.
+You create the task from **System** > **Shell** with one command that calls the TrueNAS API, not
+by typing into the **Init/Shutdown Scripts** card. The task's command is one long line, and a
+line break that a copy from the PDF adds to a web form changes it: a command copied as
+`nvidia-smi - pm 1` fails, and nothing reports it. The block in step 3 builds the value from
+short pieces, so a line break in the copy cannot change the stored command. If the copy is
+damaged in another way, the block either still works or stops with a Python or shell error
+before it writes anything; see step 3.
 
-Table: Post Init command settings
+The block updates an existing task instead of adding a second one. It picks the task whose
+description is exactly `GPU persistence mode`. If there is none, it picks a **Post Init**
+task of type **Command** whose command calls `nvidia`, such as one set up from an earlier
+release of this guide, even if a copy damaged it to `nvidia- smi`. It never changes a task
+that runs at another time or a task of type **Script**. Run the block again at any time to
+change the power limit or to repair the stored command.
+
+Table: Post Init task settings
 
 | Field | Value |
 |---|---|
 | **Description** | `GPU persistence mode` |
 | **Type** | `Command` |
-| **Command** | The command in step 3 |
 | **When** | `Post Init` |
 | **Enabled** | Selected |
-| **Timeout** | `120` |
+| **Timeout** | `150` |
+
+At every boot the stored command asks the driver up to 60 times, two seconds apart, whether it
+answers; each try is stopped after 10 seconds, so the wait takes about two minutes when the
+driver fails at once and longer when it hangs. Then the command turns on persistence mode
+(which keeps the driver initialized between jobs), sets the power limit, and reads both back.
+Each of these three `nvidia-smi` calls is stopped after 30 seconds. The command writes what
+they print to `/var/log/gpu.log`; if that file cannot be written, the settings are still
+applied. The command exits with an error unless the card ends with persistence mode `Enabled`
+and exactly the requested enforced power limit, so TrueNAS records a failed task.
+
+Three facts of TrueNAS 25.10 shape the command. The NVIDIA driver is loaded before Post Init
+tasks run. The **Timeout** only stops TrueNAS waiting for the task; it does not stop the command.
+TrueNAS discards the command's output, which is why the command keeps its own log. TrueNAS
+stores the task in its configuration database, so it survives updates.
 
 #### Steps
 
-1. Go to **System** > **Advanced Settings**.
+1. Go to **System** > **Shell**, and display the default, minimum and maximum power limits of
+   the card:
 
-    The first visit shows a warning that these settings are for advanced users. Read it and
-    continue.
+        nvidia-smi --query-gpu=power.default_limit,power.min_limit,power.max_limit \
+            --format=csv
 
-2. On the **Init/Shutdown Scripts** card, click **Add**.
+    The default is the card's stock limit.
 
-3. Enter the values from the table above. Type the command on one line:
+2. Set the power limit in watts, `W`, in the same shell. To keep the card's default limit, run:
 
-        i=0; until nvidia-smi >/dev/null 2>&1 || [ $i -ge 30 ]; do i=$((i+1)); sleep 2; done; nvidia-smi -pm 1
+        W=$(nvidia-smi --query-gpu=power.default_limit --format=csv,noheader,nounits)
+        W=${W%%.*}
 
-4. Click **Save**.
+    To cap the limit instead, set a whole number of watts between the minimum and the maximum.
+    This guide uses 280 W as the example:
 
-5. Apply the setting now, without a restart:
+        W=280
+
+    A lower limit reduces power draw and heat at some cost in token throughput.
+
+3. Create or update the task. Copy the whole block, from the first line to `EOF`:
+
+        W="$W" python3 - <<'EOF'
+        import json, os, subprocess, sys
+        EOF = None
+        w = os.environ.get("W", "")
+        run = lambda *a: subprocess.run(a, check=True, stdout=subprocess.PIPE, text=True).stdout
+        mid = lambda *a: json.loads(run("sudo", "midclt", "call", *a))
+        lo, hi = map(float, run("nvidia-smi", "--format=csv,noheader,nounits",
+            "--query-gpu=power.min_limit,power.max_limit").split("\n")[0].split(","))
+        ok = w.isdigit() and lo <= int(w) <= hi
+        ok or sys.exit("Set W to a whole number of watts from %d to %d." % (lo, hi))
+        cmd = ("i=0;until timeout 10 nvidia-smi -L||[ $i -ge 60 ];do i=$((i+1));sleep 2;"
+               "done;{ date;timeout 30 nvidia-smi -pm 1;timeout 30 nvidia-smi -pl " + w +
+               ";timeout 30 nvidia-smi --query-gpu=persistence_mode,enforced.power.limit"
+               " --format=csv,noheader;} 2>&1|tee /var/log/gpu.log"
+               '|grep "Enabled, ' + w + '.00 W"')
+        task = {"type": "COMMAND", "command": cmd, "when": "POSTINIT", "enabled": True,
+                "timeout": 150, "comment": "GPU persistence mode"}
+        ts = [t for t in mid("initshutdownscript.query")
+              if t.get("type") == "COMMAND" and t.get("when") == "POSTINIT"]
+        ts = sorted(ts, key=lambda t: t["id"])
+        old = ([t for t in ts if t.get("comment") == "GPU persistence mode"]
+               or [t for t in ts if "nvidia" in (t.get("command") or "")])
+        act = (["initshutdownscript.update", str(old[0]["id"])] if old
+               else ["initshutdownscript.create"])
+        res = mid(*act, json.dumps(task))
+        print("Updated task" if old else "Created task", res["id"])
+        [print("Delete the extra task", t["id"], repr(t.get("comment"))) for t in old[1:]]
+        EOF
+
+    The block checks `W` against the card's minimum and maximum before it writes anything,
+    then prints `Created task <id>` or `Updated task <id>`. If it also prints
+    `Delete the extra task`, delete that task in **System** > **Advanced Settings** >
+    **Init/Shutdown Scripts**: it is a second copy of the task.
+
+    If it prints `Set W to a whole number of watts from <min> to <max>.`, repeat step 2 with
+    a value in that range and run the block again. The block needs no indentation, so a copy
+    that loses the leading spaces still works; the line `EOF = None` lets it work also when
+    the copy adds spaces after the last `EOF`. Any other damage makes Python or the shell stop
+    with an error (such as `SyntaxError`) before the block writes anything: copy the block
+    again from the PDF and run it again. If the shell shows a `>` prompt and waits after the
+    paste, the last line did not arrive as `EOF`: type `EOF` and press Enter.
+
+4. Apply the settings now, without a restart:
 
         sudo nvidia-smi -pm 1
+        sudo nvidia-smi -pl "$W"
 
-6. Verify the setting:
+5. Verify the settings:
 
-        nvidia-smi -q | grep -i 'persistence mode'
+        nvidia-smi --query-gpu=persistence_mode,power.limit,enforced.power.limit --format=csv
 
-    The **Persistence Mode** line of the output reads `Enabled`.
+    The output reads `Enabled`, followed twice by your limit, for example `280.00 W`.
+
+6. Print the stored task, one field per line:
+
+        p='import json,sys;[print(k,v) for t in json.load(sys.stdin) for k,v in t.items()]'
+        f='[["comment", "=", "GPU persistence mode"]]'
+        sudo midclt call initshutdownscript.query "$f" | python3 -c "$p"
+
+    The output shows one task, with the lines `type COMMAND`, `when POSTINIT`,
+    `enabled True` and `timeout 150` among them. The line that starts with `command` holds the
+    stored command on one line. Compare it with the following five pieces, which join without
+    spaces; in the stored command, `-pl W` and `Enabled, W.00 W` show your limit, for example
+    `-pl 280` and `Enabled, 280.00 W`:
+
+    ```check
+    i=0;until timeout 10 nvidia-smi -L||[ $i -ge 60 ];do i=$((i+1));sleep 2;done;
+    { date;timeout 30 nvidia-smi -pm 1;timeout 30 nvidia-smi -pl W;
+    timeout 30 nvidia-smi --query-gpu=persistence_mode,
+    enforced.power.limit --format=csv,noheader;} 2>&1|tee /var/log/gpu.log|
+    grep "Enabled, W.00 W"
+    ```
+
+    The command must not contain a space after a hyphen, such as `- pm` or `- pl`. If the
+    output shows two tasks, delete the one with the higher `id` in **System** >
+    **Advanced Settings** > **Init/Shutdown Scripts**.
 
 #### Results
 
-Persistence mode is on now and is set again at every boot. The restart in
+Persistence mode and the power limit are set now and are set again at every boot. The task shows
+in **System** > **Advanced Settings** > **Init/Shutdown Scripts** as `GPU persistence mode`; do
+not edit its command there. To change the limit later, run steps 1 to 6 again. The restart in
 [Restart and verify the GPU and memory settings](#restart-and-verify-the-gpu-and-memory-settings)
 confirms the boot path.
-
-### Cap the GPU power limit
-
-#### About this task
-
-This task is optional. A lower power limit reduces power draw and heat at some cost in token
-throughput. The example uses 280 W; pick a value inside the range that the card reports.
-
-#### Steps
-
-1. Display the default, minimum and maximum limits of the card:
-
-        nvidia-smi --query-gpu=power.default_limit,power.min_limit,power.max_limit --format=csv
-
-    Choose a limit between the minimum and the maximum.
-
-2. In **System** > **Advanced Settings** > **Init/Shutdown Scripts**, open the
-   `GPU persistence mode` entry.
-
-3. Append the limit to the end of **Command**, then click **Save**:
-
-        ; nvidia-smi -pl 280
-
-    The complete command now ends with `nvidia-smi -pm 1; nvidia-smi -pl 280`.
-
-4. Apply the limit now:
-
-        sudo nvidia-smi -pl 280
-
-5. Verify the limit:
-
-        nvidia-smi --query-gpu=power.limit,power.default_limit --format=csv
-
-    The first value is `280.00 W`; the second is the card's default.
-
-#### Results
-
-The GPU runs at the chosen power limit now and after every boot. To return to the stock limit,
-remove `; nvidia-smi -pl 280` from the command and restart the server.
 
 ## Cap the ZFS ARC
 
@@ -390,6 +452,12 @@ server once (next task).
 
 ### Restart and verify the GPU and memory settings
 
+#### About this task
+
+Check the GPU settings before you start any app that uses the GPU. A running GPU app keeps the
+driver initialized, which hides a missing persistence mode: the power limit then holds while the
+app runs and falls back to the default when it stops.
+
 #### Steps
 
 1. In the top toolbar, click the power icon, click **Restart**, and confirm.
@@ -402,23 +470,36 @@ server once (next task).
 
     The output is `12884901888`.
 
-4. Verify persistence mode:
+4. Check that no app uses the GPU:
 
-        nvidia-smi -q | grep -i 'persistence mode'
+        nvidia-smi
 
-    The **Persistence Mode** line of the output reads `Enabled`.
+    The `Processes` part of the output reads `No running processes found`. If it lists a
+    process, stop that app in **Apps** > **Installed** before you continue.
 
-5. If you capped the power limit, verify it:
+5. Read the log of the Post Init task:
 
-        nvidia-smi --query-gpu=power.limit --format=csv
+        sudo cat /var/log/gpu.log
+
+    The first line is the date and time of this boot, followed by the messages of the two
+    `nvidia-smi` settings. The last line is `Enabled, <W>.00 W`, with your limit, for example
+    `Enabled, 280.00 W`. If the file does not exist, or the last line differs, see
+    [GPU and driver issues](#gpu-and-driver-issues).
+
+6. Verify persistence mode and the power limit:
+
+        nvidia-smi --query-gpu=persistence_mode,power.limit,enforced.power.limit --format=csv
+
+    The output reads `Enabled`, followed twice by your limit.
 
 #### Results
 
-The ARC cap, persistence mode and the optional power limit survive a restart.
+The ARC cap, persistence mode and the power limit survive a restart. Start the apps you stopped
+in step 4.
 
 !!! note
-    The tunable and the Post Init command are expected to survive TrueNAS updates, because they
-    are stored in the configuration database that updates migrate. Repeat steps 3 to 5 after every
+    The tunable and the Post Init task are expected to survive TrueNAS updates, because they
+    are stored in the configuration database that updates migrate. Repeat steps 3 to 6 after every
     update.
 
 ## Create the datasets
@@ -654,13 +735,17 @@ The **Permissions** card of `rag-docs` lists a `Group - apps` entry with Read ac
 2. On TrueNAS, list the share as a container running as UID and GID 568 sees it, with the dataset
    mounted read-only:
 
-        sudo docker run --rm --user 568:568 -e NVIDIA_VISIBLE_DEVICES=void -v /mnt/tank/ai/rag-docs:/docs:ro nvidia/cuda:13.0.2-base-ubuntu24.04 ls -l /docs
+        sudo docker run --rm --user 568:568 -e NVIDIA_VISIBLE_DEVICES=void \
+            -v /mnt/tank/ai/rag-docs:/docs:ro \
+            nvidia/cuda:13.0.2-base-ubuntu24.04 ls -l /docs
 
     The output lists `share-test.txt`.
 
 3. Confirm that the mount is read-only:
 
-        sudo docker run --rm --user 568:568 -e NVIDIA_VISIBLE_DEVICES=void -v /mnt/tank/ai/rag-docs:/docs:ro nvidia/cuda:13.0.2-base-ubuntu24.04 touch /docs/write-test
+        sudo docker run --rm --user 568:568 -e NVIDIA_VISIBLE_DEVICES=void \
+            -v /mnt/tank/ai/rag-docs:/docs:ro \
+            nvidia/cuda:13.0.2-base-ubuntu24.04 touch /docs/write-test
 
     The command fails with `Read-only file system`.
 
@@ -736,8 +821,10 @@ If the command is not found, clone the repository on the workstation instead and
 SSH. Run the following commands on the workstation:
 
 ```
-git clone --branch <release-tag> https://github.com/corytron/local-agent-stack.git /tmp/local-agent-stack
-tar -C /tmp -czf - local-agent-stack | ssh truenas_admin@192.0.2.10 'tar -C /mnt/tank/ai/stacks -xzf -'
+git clone --branch <release-tag> https://github.com/corytron/local-agent-stack.git \
+    /tmp/local-agent-stack
+tar -C /tmp -czf - local-agent-stack |
+    ssh truenas_admin@192.0.2.10 'tar -C /mnt/tank/ai/stacks -xzf -'
 rm -rf /tmp/local-agent-stack
 ```
 
@@ -747,7 +834,8 @@ rm -rf /tmp/local-agent-stack
 
 1. Clone the repository at the release tag, as `truenas_admin` (without `sudo`):
 
-        git clone --branch <release-tag> https://github.com/corytron/local-agent-stack.git /mnt/tank/ai/stacks/local-agent-stack
+        git clone --branch <release-tag> https://github.com/corytron/local-agent-stack.git \
+            /mnt/tank/ai/stacks/local-agent-stack
 
     Git reports that the clone is in a detached HEAD state. This is expected for a tag.
 
@@ -808,15 +896,17 @@ every port that Caddy needs is free or already used by the edge app, and `1` oth
     To run the same check from the workstation, use SSH with `-t`, which gives `sudo` a terminal
     for its password prompt:
 
-        ssh -t truenas_admin@192.0.2.10 sh /mnt/tank/ai/stacks/local-agent-stack/tools/port-inventory.sh
+        ssh -t truenas_admin@192.0.2.10 \
+            sh /mnt/tank/ai/stacks/local-agent-stack/tools/port-inventory.sh
 
     The report has the sections `Listening sockets`, `Ports published by Docker containers`,
     `TrueNAS web interface` and `Ports the stack needs on this server`, then `Notes` when there is
     something to note, and a result line.
 
-2. In the section `TrueNAS web interface`, note the two ports. In this guide's examples, it reads:
+2. In the section `TrueNAS web interface`, note the two ports. In this guide's examples, it reads
+   as follows (the end of the heading line is shortened here):
 
-        TrueNAS web interface (midclt call system.general.config; System > General Settings > GUI)
+        TrueNAS web interface (midclt call system.general.config; ...)
           HTTP port (ui_port)         81
           HTTPS port (ui_httpsport)   444
           Redirect HTTP to HTTPS      yes
@@ -930,7 +1020,8 @@ The workstation has Python 3.11 or later ([Workstation requirements](#workstatio
 and a clone of the repository at the same release tag. If it has no clone yet, create one:
 
 ```
-git clone --branch <release-tag> https://github.com/corytron/local-agent-stack.git ~/local-agent-stack
+git clone --branch <release-tag> https://github.com/corytron/local-agent-stack.git \
+    ~/local-agent-stack
 ```
 
 #### Steps
@@ -946,9 +1037,11 @@ git clone --branch <release-tag> https://github.com/corytron/local-agent-stack.g
 3. Generate one file per app. Generate `rag.env` before `web.env`, which copies its
    `PG_PASSWORD` and `DOCLING_API_KEY`:
 
-        python3 tools/secrets.py gen inference -o ~/.config/local-agent-stack/secrets/inference.env
+        python3 tools/secrets.py gen inference \
+            -o ~/.config/local-agent-stack/secrets/inference.env
         python3 tools/secrets.py gen rag -o ~/.config/local-agent-stack/secrets/rag.env
-        python3 tools/secrets.py gen web --share ~/.config/local-agent-stack/secrets/rag.env -o ~/.config/local-agent-stack/secrets/web.env
+        python3 tools/secrets.py gen web --share ~/.config/local-agent-stack/secrets/rag.env \
+            -o ~/.config/local-agent-stack/secrets/web.env
         python3 tools/secrets.py gen edge -o ~/.config/local-agent-stack/secrets/edge.env
 
     Run each command only once per installation. A second run creates new values, and
@@ -962,14 +1055,18 @@ git clone --branch <release-tag> https://github.com/corytron/local-agent-stack.g
 
 5. Check that `rag.env` and `web.env` carry the same database password and docling key:
 
-        for v in PG_PASSWORD DOCLING_API_KEY; do grep -h "^$v=" ~/.config/local-agent-stack/secrets/rag.env ~/.config/local-agent-stack/secrets/web.env | sort -u | wc -l; done
+        for v in PG_PASSWORD DOCLING_API_KEY; do \
+            grep -h "^$v=" ~/.config/local-agent-stack/secrets/rag.env \
+            ~/.config/local-agent-stack/secrets/web.env | sort -u | wc -l; done
 
     The output is `1` twice.
 
 6. Check that every secret was generated. Each generated value replaced a `change-me` placeholder
    of the example file:
 
-        grep -c 'change-me' ~/.config/local-agent-stack/secrets/inference.env ~/.config/local-agent-stack/secrets/rag.env ~/.config/local-agent-stack/secrets/web.env
+        grep -c 'change-me' ~/.config/local-agent-stack/secrets/inference.env \
+            ~/.config/local-agent-stack/secrets/rag.env \
+            ~/.config/local-agent-stack/secrets/web.env
 
     The counts are `0` for `inference.env` and `rag.env`, and `1` for `web.env`: its
     `LITELLM_WEBUI_KEY` placeholder, which Chapter 6 replaces.
@@ -996,7 +1093,8 @@ secrets: keep them, and back them up with the rest of the workstation state
 
 2. On TrueNAS, install them into the secrets dataset, owned by root with mode 0600:
 
-        sudo install -m 0600 -o root -g root ~/inference.env ~/rag.env ~/web.env ~/edge.env /mnt/tank/ai/secrets/
+        sudo install -m 0600 -o root -g root ~/inference.env ~/rag.env ~/web.env ~/edge.env \
+            /mnt/tank/ai/secrets/
 
 3. Delete the copies in the home directory:
 
@@ -1012,8 +1110,11 @@ secrets: keep them, and back them up with the rest of the workstation state
 
 The apps can read their environment files, and no other user can. To change a value later, edit
 the file in `~/.config/local-agent-stack/secrets/` on the workstation and repeat this task. To read
-a value on the server, run for example
-`sudo grep '^LITELLM_MASTER_KEY=' /mnt/tank/ai/secrets/inference.env`.
+a value on the server, run for example:
+
+```
+sudo grep '^LITELLM_MASTER_KEY=' /mnt/tank/ai/secrets/inference.env
+```
 
 ## Create TrueNAS API keys for deploy.py
 
@@ -1100,7 +1201,8 @@ dialog. If a key is lost, delete it and create a new one.
 7. On the workstation, run the following command, paste the key at the prompt, and press Enter.
    The key is not echoed and does not enter the shell history:
 
-        (umask 077; printf 'API key: '; read -rs key; echo; printf '%s\n' "$key" > ~/.config/local-agent-stack/truenas-read.key)
+        (umask 077; printf 'API key: '; read -rs key; echo; \
+            printf '%s\n' "$key" > ~/.config/local-agent-stack/truenas-read.key)
 
 8. In TrueNAS, click **Close**.
 

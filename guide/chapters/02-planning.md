@@ -58,13 +58,16 @@ Table: Workstation software
 | Git | A current release | Cloning and updating the repository |
 | OpenSSH client: `ssh`, `scp`, `ssh-keygen` | A current release | Access to TrueNAS (Chapter 3) and the SSH tool (Chapter 7) |
 | `curl`, `tar`, `openssl` | A current release | `clients/install.sh` stops without them; several checks in this guide use `curl` and `openssl` |
-| Python | 3.11 or later, with the `venv` module (package `python3-venv` on Ubuntu) | `tools/secrets.py`, `smoke.py`, `eval.py`, and `deploy.py` in its own virtual environment |
+| Python | 3.11 or later, with the `venv` module (see below the table) | `tools/secrets.py`, `smoke.py`, `eval.py`, and `deploy.py` in its own virtual environment |
 | Node.js and npm | 20.6 or later | The SSH tool `ssh-mcp`; without it the installer skips the SSH tool and installs everything else. Qwen Code (Appendix B) needs Node.js 22 or later |
 | Docker CLI with the Compose plugin | `docker compose` (v5.6.0 checked); no Docker daemon | The image comparison of `deploy.py plan` and `drift` (Chapter 10), and the `compose` check of `tools/check.sh` (Chapter 8) |
 | GitHub CLI, `gh` | 2.103.2 checked | The project workflow (Chapter 8) and `deploy.py drift --issue` |
-| Check tools of `tools/setup-checks.sh` | Pinned by the script | The repository checks (Chapter 8); the script supports Linux on x86_64 only |
+| The repository's check tools | Pinned by their setup script | The repository checks (Chapter 8); the setup script supports Linux on x86_64 only |
 | A web browser | A current release | Open WebUI and the TrueNAS web interface |
 | Claude Code | 2.1.325 checked | Only for the optional Claude Code path (Chapter 7) |
+
+On Ubuntu, the `venv` module of Python is in the package `python3-venv`. The check tools are
+installed by the script `tools/setup-checks.sh` of the repository, which pins their versions.
 
 OpenCode itself needs no Node.js: `clients/install.sh` installs its native build for Linux or
 macOS on x86_64 or arm64.
@@ -73,8 +76,9 @@ macOS on x86_64 or arm64.
     Ubuntu 24.04 LTS ships Node.js 18.19 in its archive (`nodejs` 18.19.1, checked on
     packages.ubuntu.com on 15 November 2026), which is older than the SSH tool needs. On 24.04,
     install Node.js 20.6 or later from another source, such as the official binaries on
-    nodejs.org. Ubuntu 26.04 LTS ships Node.js 22, so `sudo apt install nodejs npm` is enough
-    there.
+    nodejs.org. Ubuntu 26.04 LTS ships Node.js 22, so the archive's packages are enough there:
+
+        sudo apt install nodejs npm
 
 ### Support matrix
 
@@ -274,7 +278,8 @@ reads the module placement and speed from the system firmware.
 1. In the TrueNAS web interface, go to **System** > **Shell**.
 2. List the memory slots:
 
-        sudo dmidecode -t memory | grep -E '^\s+(Size|Locator|Bank Locator|Configured Memory Speed):'
+        sudo dmidecode -t memory |
+            grep -E '^\s+(Size|Locator|Bank Locator|Configured Memory Speed):'
 
     The command prints four lines for each slot. A populated slot shows `Size: 32 GB` and
     `Configured Memory Speed: 4800 MT/s`. An empty slot shows `Size: No Module Installed`.
@@ -542,7 +547,7 @@ Table: Pre-deployment checklist
 
 | Item | How to check | Done |
 |---|---|---|
-| TrueNAS SCALE is 25.10.6 or later (25.10.8 recommended) | **Dashboard**, System Information card; or `midclt call system.version` in **System** > **Shell** | ☐ |
+| TrueNAS SCALE is 25.10.6 or later (25.10.8 recommended) | **Dashboard**, System Information card | ☐ |
 | A configuration backup is saved | **System** > **Advanced Settings** > **Manage Configuration** > **Download File**, with **Export Password Secret Seed** selected | ☐ |
 | The NVIDIA GPU is not isolated | **System** > **Advanced Settings** > **Isolated GPU Device(s)** lists no device | ☐ |
 | The RTX 4080 drives no display | No monitor is connected to the card; Chapter 3 checks it ([Verify the GPU on the host and in a container](#verify-the-gpu-on-the-host-and-in-a-container)) | ☐ |
@@ -550,7 +555,7 @@ Table: Pre-deployment checklist
 | The server has at least 64 GB of memory, in two channels at 4800 MT/s | [Check the memory configuration](#check-the-memory-configuration) | ☐ |
 | The apps pool is on SSD or NVMe | **Apps** > **Configuration** > **Choose Pool** | ☐ |
 | The apps pool has at least 37 GB (34.5 GiB) free for the model files, plus room for the container images | **Storage** | ☐ |
-| SSH from the workstation to `truenas_admin` works with a key | `ssh truenas_admin@192.0.2.10` from `c4dev`, or set it up in Chapter 3 ([Enable SSH access to TrueNAS](#enable-ssh-access-to-truenas)) | ☐ |
+| SSH from the workstation to `truenas_admin` works with a key | The `ssh` command below the table, from `c4dev`; or set it up in Chapter 3 ([Enable SSH access to TrueNAS](#enable-ssh-access-to-truenas)) | ☐ |
 | Ports 80/tcp, 443/tcp and 443/udp on the server are free for Caddy | Chapter 3 runs the port inventory ([Run the port inventory](#run-the-port-inventory)); the TrueNAS web interface keeps its own ports and moves only if it holds 80 or 443 | ☐ |
 | The Docker address pool does not overlap your LAN | **Apps** > **Installed** > **Configuration** > **Settings** | ☐ |
 | You can add A records in your local DNS server | UniFi Network 9.4 or later: **Settings** > **Control Plane** > **Updates** shows the version, and the records go in **Settings** > **Policy Table**; or your DNS server (Chapter 5, [Add the host names to local DNS](#add-the-host-names-to-local-dns)) | ☐ |
@@ -560,7 +565,23 @@ Table: Pre-deployment checklist
 | The public zone holds no record for the lab names, and no wildcard answers for them | Chapter 5, [Check the public zone](#check-the-public-zone) | ☐ |
 | Your domain is at a supported DNS provider, with an API token for the zone | Your DNS provider | ☐ |
 | The server can reach the internet for images, models and certificates, including DNS to `1.1.1.1` and `1.0.0.1` on port 53 | [Outbound connections](#outbound-connections) | ☐ |
-| The workstation has Git, the OpenSSH client, `curl`, `tar`, `openssl` and Python 3.11 or later with `venv` | `git --version`, `ssh -V`, `python3 --version` on the workstation ([Workstation requirements](#workstation-requirements)) | ☐ |
-| The workstation has Node.js 20.6 or later and npm, for the SSH tool | `node --version`; or install it before Chapter 7 | ☐ |
-| The workstation has the Docker CLI with the Compose plugin, for `deploy.py` | `docker compose version`; or install it before Chapter 10 | ☐ |
-| `gh` is installed and a GitHub account is ready, if you use the workflow in Chapter 8 | `gh --version`; github.com | ☐ |
+| The workstation has Git, the OpenSSH client, `curl`, `tar`, `openssl` and Python 3.11 or later with `venv` | The commands below the table, on the workstation ([Workstation requirements](#workstation-requirements)) | ☐ |
+| The workstation has Node.js 20.6 or later and npm, for the SSH tool | The commands below the table; or install it before Chapter 7 | ☐ |
+| The workstation has the Docker CLI with the Compose plugin, for `deploy.py` | The commands below the table; or install it before Chapter 10 | ☐ |
+| `gh` is installed and a GitHub account is ready, if you use the workflow in Chapter 8 | The commands below the table; github.com | ☐ |
+
+To check SSH access, run the following command on `c4dev`. It logs in to TrueNAS without asking
+for the password of `truenas_admin`; type `exit` to leave the server again:
+
+    ssh truenas_admin@192.0.2.10
+
+To check the workstation's tools, run the following commands on the workstation. Each prints a
+version; compare it with [Workstation requirements](#workstation-requirements):
+
+    git --version
+    ssh -V
+    python3 --version
+    node --version
+    npm --version
+    docker compose version
+    gh --version

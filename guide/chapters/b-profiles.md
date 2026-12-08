@@ -146,9 +146,10 @@ To use the fast profile from OpenCode:
 
 3. Pass `--model local/local-coder-moe` to every `opencode run` of the working session.
 
-4. When the session ends, send any request to `local-coder`, for example
-   `opencode run "Reply with the single word OK."`, so that the default model is loaded for the
-   other clients.
+4. When the session ends, send any request to `local-coder`, so that the default model is
+   loaded for the other clients, for example:
+
+        opencode run "Reply with the single word OK."
 
 ### RAG-on-GPU profile
 
@@ -284,7 +285,8 @@ server sees four modules at full speed.
 
 1. In **System > Shell** on TrueNAS, record the installed modules.
 
-        sudo dmidecode -t memory | grep -E "^\s+(Size|Locator|Speed|Configured Memory Speed|Part Number):"
+        sudo dmidecode -t memory |
+            grep -E "^\s+(Size|Locator|Speed|Configured Memory Speed|Part Number):"
 
     Two slots show `Size: 32 GB`. Note their locators, part numbers and configured speed, and
     check in the manual that the two locators belong to different channels; two modules on one
@@ -312,7 +314,8 @@ server sees four modules at full speed.
 
 5. Confirm the new layout.
 
-        sudo dmidecode -t memory | grep -E "^\s+(Size|Locator|Speed|Configured Memory Speed|Part Number):"
+        sudo dmidecode -t memory |
+            grep -E "^\s+(Size|Locator|Speed|Configured Memory Speed|Part Number):"
 
     Four slots show `Size: 32 GB` and `Configured Memory Speed: 4800 MT/s`. A lower configured
     speed means the population does not match the manual.
@@ -413,7 +416,11 @@ usage statistics until you turn them off.
 5. Optional: confine shell commands to the workspace. Confirm that `/usr/bin/bwrap` exists, then
    add this key inside `"tools"`:
 
-        "executionSandbox": { "backend": "bwrap", "filesystem": "workspace-write", "network": "open" }
+        "executionSandbox": {
+          "backend": "bwrap",
+          "filesystem": "workspace-write",
+          "network": "open"
+        }
 
     `"network": "closed"` would also block `gh` and `npm` inside tool commands.
 

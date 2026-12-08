@@ -54,17 +54,24 @@ changes no setting, so it leaves nothing to remove.
 
         sudo -v
         sudo install -d -m 0700 /mnt/tank/ai/appdata/pg-dumps
-        sudo docker exec litellm-db pg_dump -U litellm -d litellm -Fc | sudo tee /mnt/tank/ai/appdata/pg-dumps/litellm-db.dump > /dev/null
-        sudo docker exec pgvector pg_dump -U openwebui -d openwebui -Fc | sudo tee /mnt/tank/ai/appdata/pg-dumps/pgvector.dump > /dev/null
+        sudo docker exec litellm-db pg_dump -U litellm -d litellm -Fc |
+            sudo tee /mnt/tank/ai/appdata/pg-dumps/litellm-db.dump > /dev/null
+        sudo docker exec pgvector pg_dump -U openwebui -d openwebui -Fc |
+            sudo tee /mnt/tank/ai/appdata/pg-dumps/pgvector.dump > /dev/null
 
 3. If you will destroy the datasets, copy what you want to keep off the server first, for example
    the documents and the dumps to the workstation:
 
-        ssh -t truenas_admin@192.0.2.10 'sudo tar -C /mnt/tank/ai -czf /tmp/las-final.tar.gz rag-docs appdata/pg-dumps secrets && sudo chown truenas_admin /tmp/las-final.tar.gz'
-        scp truenas_admin@192.0.2.10:/tmp/las-final.tar.gz ~/
-        ssh truenas_admin@192.0.2.10 'rm /tmp/las-final.tar.gz'
+        f=/tmp/las-final.tar.gz
+        ssh -t truenas_admin@192.0.2.10 \
+            "sudo tar -C /mnt/tank/ai -czf - rag-docs appdata/pg-dumps secrets > $f"
+        scp truenas_admin@192.0.2.10:$f ~/
+        ssh truenas_admin@192.0.2.10 "rm $f"
 
-    The archive holds the secrets files. Store it encrypted.
+    The first line sets a shell variable on the workstation that the other commands use. `tar`
+    runs as root on the server and writes the archive to its standard output, so the file in
+    `/tmp` belongs to `truenas_admin`, who can copy and delete it. The archive holds the secrets
+    files. Store it encrypted.
 
 4. Verify the archive on the workstation:
 
@@ -121,17 +128,35 @@ back keys that clients still hold.
 
 1. On TrueNAS, delete the workstation keys by their aliases (`c4dev`, `mac` and any other alias
    you created). The command runs inside the `litellm` container and takes the master key from the
-   container's own environment, so the key never appears on the command line:
+   container's own environment, so the key never appears on the command line. The Python program
+   reaches the container on standard input, from the here-document that ends at `EOF`:
 
-        sudo docker exec litellm python3 -c "import json, os, urllib.request as u; body = json.dumps({'key_aliases': ['c4dev', 'mac']}).encode(); req = u.Request('http://127.0.0.1:4000/key/delete', data=body, headers={'Authorization': 'Bearer ' + os.environ['LITELLM_MASTER_KEY'], 'Content-Type': 'application/json'}); print(u.urlopen(req).read().decode())"
+        sudo docker exec -i litellm python3 - <<'EOF'
+        import json, os, urllib.request as u
+        body = json.dumps({'key_aliases': ['c4dev', 'mac']}).encode()
+        req = u.Request('http://127.0.0.1:4000/key/delete', data=body, headers={
+            'Authorization': 'Bearer ' + os.environ['LITELLM_MASTER_KEY'],
+            'Content-Type': 'application/json'})
+        print(u.urlopen(req).read().decode())
+        EOF
 
     The response lists the deleted keys under `deleted_keys`.
 
 2. Delete the key of Open WebUI, whose value is in `web.env`. The key reaches the command on
-   standard input, so it never appears on a command line or in the process list:
+   standard input, so it never appears on a command line or in the process list. The first
+   command stores the Python program in the shell variable `py`; the second runs it:
 
+        py=$(cat <<'EOF'
+        import json, os, sys, urllib.request as u
+        body = json.dumps({'keys': [sys.stdin.read().strip()]}).encode()
+        req = u.Request('http://127.0.0.1:4000/key/delete', data=body, headers={
+            'Authorization': 'Bearer ' + os.environ['LITELLM_MASTER_KEY'],
+            'Content-Type': 'application/json'})
+        print(u.urlopen(req).read().decode())
+        EOF
+        )
         sudo sed -n 's/^LITELLM_WEBUI_KEY=//p' /mnt/tank/ai/secrets/web.env |
-          sudo docker exec -i litellm python3 -c "import json, os, sys, urllib.request as u; body = json.dumps({'keys': [sys.stdin.read().strip()]}).encode(); req = u.Request('http://127.0.0.1:4000/key/delete', data=body, headers={'Authorization': 'Bearer ' + os.environ['LITELLM_MASTER_KEY'], 'Content-Type': 'application/json'}); print(u.urlopen(req).read().decode())"
+            sudo docker exec -i litellm python3 -c "$py"
 
     The response lists the deleted key under `deleted_keys`.
 
@@ -171,7 +196,9 @@ so deleting an app does not delete data on the `tank/ai` datasets.
 
 5. Verify that no container of the stack remains:
 
-        sudo docker ps -a --format '{{.Names}}' | grep -E '^(llama-swap|litellm|litellm-db|pgvector|docling|oikb|open-webui|searxng|mcp-hub|caddy|gpu-exporter)$'
+        sudo docker ps -a --format '{{.Names}}' |
+            grep -x -e llama-swap -e litellm -e litellm-db -e pgvector -e docling -e oikb \
+            -e open-webui -e searxng -e mcp-hub -e caddy -e gpu-exporter
 
     The command prints nothing.
 
@@ -196,7 +223,9 @@ so an image that another app shares stays.
 
 1. List the images of the stack:
 
-        sudo docker image ls --format '{{.ID}} {{.Repository}}:{{.Tag}}' | grep -E 'llama-swap|berriai/litellm|postgres|pgvector|docling-serve|oikb|open-webui|searxng|local-agent-stack|nvidia_gpu_exporter'
+        sudo docker image ls --format '{{.ID}} {{.Repository}}:{{.Tag}}' |
+            grep -e llama-swap -e berriai/litellm -e postgres -e pgvector -e docling-serve \
+            -e oikb -e open-webui -e searxng -e local-agent-stack -e nvidia_gpu_exporter
 
     Check the list: `postgres` can also belong to another app.
 
@@ -218,7 +247,8 @@ The stack's images are removed.
 
 1. Check that no container is attached to the network:
 
-        sudo docker network inspect ai-net --format '{{range .Containers}}{{println .Name}}{{end}}'
+        sudo docker network inspect ai-net \
+            --format '{{range .Containers}}{{println .Name}}{{end}}'
 
     The command prints nothing. If it lists a container of another app, that app joined `ai-net`;
     move it to another network first, or keep `ai-net`.
@@ -307,7 +337,10 @@ The stack's data is gone from the pool.
 
 6. On the workstation, delete the key files and the connection settings:
 
-        rm -f ~/.config/local-agent-stack/truenas-read.key ~/.config/local-agent-stack/truenas-apply.key ~/.config/local-agent-stack/truenas.toml ~/.config/local-agent-stack/truenas-ca.pem
+        rm -f ~/.config/local-agent-stack/truenas-read.key \
+            ~/.config/local-agent-stack/truenas-apply.key \
+            ~/.config/local-agent-stack/truenas.toml \
+            ~/.config/local-agent-stack/truenas-ca.pem
 
 7. Verify on the workstation:
 
@@ -401,20 +434,71 @@ key on purpose.
 These tasks undo the settings of Chapter 3. Keep any setting that another app or workload still
 needs, such as the NVIDIA driver for another GPU app.
 
-### Remove the GPU Post Init command
+### Remove the GPU persistence mode task
+
+#### About this task
+
+Chapter 3 created a Post Init task with the description `GPU persistence mode`, which sets
+persistence mode and the power limit at every boot and writes what it did to `/var/log/gpu.log`.
+Delete the task and its log.
+
+The program in step 1 finds the task the same way as Chapter 3 does: the Post Init command task
+with the description `GPU persistence mode`, or, when there is none, every Post Init command task
+whose command contains `nvidia`, such as a task set up from an earlier release of this guide. It
+only lists what it finds; it changes nothing. No line of it depends on its indentation, so a copy
+from the PDF that drops the leading spaces still works. If a copy is damaged in another way, it
+stops with a Python error; copy the block again.
+
+You can delete the task in the web interface instead: on the **Init/Shutdown Scripts** card of
+**System** > **Advanced Settings**, delete the entry `GPU persistence mode`, then continue with
+step 3.
 
 #### Steps
 
-1. Go to **System** > **Advanced Settings**.
+1. In **System** > **Shell**, list the task. Copy the whole block, from the first line to `EOF`:
 
-2. On the **Init/Shutdown Scripts** card, delete the entry `GPU persistence mode`.
+        sudo python3 - <<'EOF'
+        import json, subprocess
+        q = subprocess.run(["midclt", "call", "initshutdownscript.query"],
+        check=True, capture_output=True, text=True).stdout
+        ts = sorted(json.loads(q), key=lambda t: t["id"])
+        ts = [t for t in ts if (t.get("when"), t.get("type")) == ("POSTINIT", "COMMAND")]
+        mine = [t for t in ts if t.get("comment") == "GPU persistence mode"]
+        mine = mine or [t for t in ts if "nvidia" in (t.get("command") or "")]
+        print("\n".join(str(t["id"]) + " " + repr(t.get("comment")) + " "
+        + (t.get("command") or "")[:40] for t in mine) or "No task found")
+        EOF
+
+    The program prints one line for each task it finds: the ID, the description and the first 40
+    characters of the command, for example:
+
+        5 'GPU persistence mode' i=0;until timeout 10 nvidia-smi -L||[ $i
+
+    `No task found` means that no such task exists; continue with step 3. A line whose
+    description is not `GPU persistence mode` is a Post Init task that calls the NVIDIA tools;
+    check in the **Init/Shutdown Scripts** card that it is a copy of this guide's task before you
+    delete it.
+
+2. Delete each task that step 1 listed, replacing `<id>` with its ID:
+
+        sudo midclt call initshutdownscript.delete <id>
+
+    The command prints `true`.
+
+3. Delete the log file of the task:
+
+        sudo rm -f /var/log/gpu.log
+
+4. Verify that the task is gone: run the program of step 1 again.
+
+    The output is `No task found`.
 
     Persistence mode and any power limit stay in effect until the next restart, then return to the
     defaults.
 
 #### Results
 
-The command no longer runs at boot. [Restart and verify the server](#restart-and-verify-the-server)
+The task no longer runs at boot. [Restart and verify the server](#restart-and-verify-the-server)
 confirms it after the restart.
 
 ### Remove the ARC tunable
@@ -528,11 +612,21 @@ The home directory of `truenas_admin` holds no file of the stack.
 
     The output is no longer `12884901888` (or the value you set).
 
-3. Check that the Post Init command, the tunable and the cron jobs are gone: the **Init/Shutdown
-   Scripts**, **Sysctl** and **Cron Jobs** cards of **System** > **Advanced Settings** list no entry
-   of the stack.
+3. Check that the tunable and the cron jobs are gone: the **Sysctl** and **Cron Jobs** cards of
+   **System** > **Advanced Settings** list no entry of the stack.
 
-4. Check persistence mode, if the NVIDIA driver is still on:
+4. Check that the GPU persistence mode task is gone and did not run at this boot. Run the
+   program of step 1 of
+   [Remove the GPU persistence mode task](#remove-the-gpu-persistence-mode-task) again, then
+   check for the log file:
+
+        sudo ls /var/log/gpu.log
+
+    The program prints `No task found`, and `ls` reports that the file does not exist. The
+    **Init/Shutdown Scripts** card of **System** > **Advanced Settings** lists no entry of the
+    stack.
+
+5. Check persistence mode, if the NVIDIA driver is still on:
 
         nvidia-smi -q | grep -i 'persistence mode'
 
@@ -555,7 +649,8 @@ workstation that ran the clients, such as the Mac.
 
 1. Remove the links that `clients/install.sh` created in the OpenCode configuration directory:
 
-        find ~/.config/opencode -type l -lname "$HOME/local-agent-stack/clients/*" -print -delete
+        find ~/.config/opencode -type l -lname "$HOME/local-agent-stack/clients/*" \
+            -print -delete
 
     The command prints each link it removes: `opencode.jsonc`, the four agents, the four commands
     and `plugins/guard.ts`. If your clone is elsewhere, use its path in the pattern.
@@ -578,7 +673,8 @@ workstation that ran the clients, such as the Mac.
 5. If you ran `tools/setup-checks.sh` (Chapter 8), remove the links it created in `~/.local/bin`
    for the check tools. They point into its tool directory, which the next step deletes:
 
-        find ~/.local/bin -maxdepth 1 -type l -lname '*/local-agent-stack/check-tools/*' -print -delete
+        find ~/.local/bin -maxdepth 1 -type l \
+            -lname '*/local-agent-stack/check-tools/*' -print -delete
 
     The command prints each link it removes, for example `ruff`, `zizmor`, `yamllint`,
     `pymarkdown`, `actionlint` and `gitleaks`, and `shellcheck` if no other `shellcheck` was
@@ -662,7 +758,8 @@ exist. The memory files hold your project's rules and work without the stack; ke
 
 3. Verify in each project:
 
-        grep -rl -e 'mcp.lab.example.com' -e 'ssh-mcp-stdio' --include=.mcp.json --include=opencode.jsonc .
+        grep -rl -e 'mcp.lab.example.com' -e 'ssh-mcp-stdio' \
+            --include=.mcp.json --include=opencode.jsonc .
 
     Replace `lab.example.com` with your domain. The command prints nothing.
 
@@ -727,7 +824,8 @@ root still works for anyone who holds a copy of `root.key`.
 
 2. On macOS:
 
-        sudo security delete-certificate -c "Caddy Local Authority" /Library/Keychains/System.keychain
+        sudo security delete-certificate -c "Caddy Local Authority" \
+            /Library/Keychains/System.keychain
 
 3. On Windows, in Command Prompt as administrator; the certificate's subject starts with
    `Caddy Local Authority`:
@@ -771,7 +869,8 @@ No client trusts the stack's internal root any more.
 
 3. Check that the stack's directories are gone:
 
-        ls -d ~/.config/local-agent-stack ~/.local/share/local-agent-stack ~/.cache/local-agent-stack ~/local-agent-stack 2>/dev/null
+        ls -d ~/.config/local-agent-stack ~/.local/share/local-agent-stack \
+            ~/.cache/local-agent-stack ~/local-agent-stack 2>/dev/null
 
     The command prints nothing.
 

@@ -5,6 +5,11 @@ kind: appendix
 
 This appendix prints every file that the deployment installs or that you copy and edit, exactly as it ships in release 1.2 of the repository. The chapters quote the parts they need; this appendix is the complete text, for review and for recovery without network access. Files that contain only lock data (package hashes) are not printed; they are in the repository next to the files below: `stack/web/mcp-hub/package-lock.json` and `stack/web/mcp-hub/requirements-fetch.txt`, which pin every package of the MCP hub image, and `tools/requirements-checks.txt`, which pins the check tools of Chapter 8.
 
+When you need one of these files, copy it from the repository, not from this PDF: from the clone
+on the server, under `/mnt/tank/ai/stacks/local-agent-stack/`, or from the clone on the
+workstation, under `~/local-agent-stack/`. A PDF viewer can drop the leading spaces of each line
+when you copy, and the meaning of YAML and Python depends on them.
+
 ## Inference app files
 
 These files belong to the `ai-inference` TrueNAS app. On the server they are under `/mnt/tank/ai/stacks/local-agent-stack/`; the `.env.example` file is the template for the secrets file that lives outside the repository.

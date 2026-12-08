@@ -239,16 +239,20 @@ so `docker exec` needs no database password.
 
 3. Dump the LiteLLM database:
 
-        sudo docker exec litellm-db pg_dump -U litellm -d litellm -Fc | sudo tee /mnt/tank/ai/appdata/pg-dumps/litellm-db.dump > /dev/null
+        sudo docker exec litellm-db pg_dump -U litellm -d litellm -Fc |
+            sudo tee /mnt/tank/ai/appdata/pg-dumps/litellm-db.dump > /dev/null
 
 4. Dump the Open WebUI database:
 
-        sudo docker exec pgvector pg_dump -U openwebui -d openwebui -Fc | sudo tee /mnt/tank/ai/appdata/pg-dumps/pgvector.dump > /dev/null
+        sudo docker exec pgvector pg_dump -U openwebui -d openwebui -Fc |
+            sudo tee /mnt/tank/ai/appdata/pg-dumps/pgvector.dump > /dev/null
 
 5. Verify that each dump can be read:
 
-        sudo cat /mnt/tank/ai/appdata/pg-dumps/litellm-db.dump | sudo docker exec -i litellm-db pg_restore --list | head -n 12
-        sudo cat /mnt/tank/ai/appdata/pg-dumps/pgvector.dump | sudo docker exec -i pgvector pg_restore --list | head -n 12
+        sudo cat /mnt/tank/ai/appdata/pg-dumps/litellm-db.dump |
+            sudo docker exec -i litellm-db pg_restore --list | head -n 12
+        sudo cat /mnt/tank/ai/appdata/pg-dumps/pgvector.dump |
+            sudo docker exec -i pgvector pg_restore --list | head -n 12
 
     Each listing starts with the archive header, which names the database (`litellm` or
     `openwebui`), followed by the table of contents.
@@ -261,44 +265,70 @@ Both databases have a current dump.
 
 #### About this task
 
-A TrueNAS cron job runs its command with `sh -c` as the selected user. The commands below write
-to a temporary file and rename it only when `pg_dump` succeeds, so a failed run never replaces a
-good dump. The jobs run at 23:30, before the 00:00 snapshot of `tank/ai/appdata`.
+A TrueNAS cron job runs its command with `sh -c` as the selected user. Each job below dumps one
+database to a temporary file and renames it only when `pg_dump` succeeds, so a failed run never
+replaces a good dump. The jobs run at 23:30, before the 00:00 snapshot of `tank/ai/appdata`.
+
+The commands are longer than one line, and the **Command** field of the web interface is a single
+line: a line break pasted into it changes the command. Create the jobs from the shell through the
+TrueNAS API instead (`midclt call cronjob.create`). The program below assembles each command from
+short pieces, and no line of it depends on its indentation, so a copy from the PDF that drops
+the leading spaces stores the same commands. It updates a job that already exists with the same
+description (`cronjob.update`), so running it again corrects a job created by hand. If a copy is
+damaged in another way, the program stops with a Python error before it writes anything; copy
+the block again.
 
 Table: Cron jobs for the database dumps
 
-| **Description** | **Command** |
-|---|---|
-| `pg_dump litellm-db` | The command in step 4 |
-| `pg_dump pgvector` | The command in step 9 |
+| **Description** | **Run As User** | **Schedule** | **Output** |
+|---|---|---|---|
+| `pg_dump litellm-db` | `root` | Daily at 23:30 | Standard output hidden, standard error reported |
+| `pg_dump pgvector` | `root` | Daily at 23:30 | Standard output hidden, standard error reported |
 
 #### Steps
 
-1. Go to **System** > **Advanced Settings**.
+1. In **System** > **Shell**, create or update the two jobs. The program reaches `python3` on
+   standard input, from the here-document that ends at `EOF`:
 
-2. On the **Cron Jobs** card, click **Add**.
+        sudo python3 - <<'EOF'
+        import json, subprocess
+        D = "/mnt/tank/ai/appdata/pg-dumps/"
+        JOBS = {
+        "pg_dump litellm-db": (
+        "docker exec litellm-db pg_dump -U litellm -d litellm -Fc"
+        " > " + D + "litellm-db.dump.tmp"
+        " && mv " + D + "litellm-db.dump.tmp " + D + "litellm-db.dump"),
+        "pg_dump pgvector": (
+        "docker exec pgvector pg_dump -U openwebui -d openwebui -Fc"
+        " > " + D + "pgvector.dump.tmp"
+        " && mv " + D + "pgvector.dump.tmp " + D + "pgvector.dump")}
+        mid = lambda *a: json.loads(subprocess.run(
+        ["midclt", "call", a[0], *[json.dumps(x) for x in a[1:]]],
+        check=True, capture_output=True, text=True).stdout)
+        old = {j["description"]: j["id"] for j in mid("cronjob.query")}
+        when = {"minute": "30", "hour": "23", "dom": "*", "month": "*", "dow": "*"}
+        new = [{"description": d, "command": c, "user": "root", "enabled": True,
+        "stdout": True, "stderr": False, "schedule": when} for d, c in JOBS.items()]
+        done = [mid("cronjob.update", old[j["description"]], j)
+        if j["description"] in old else mid("cronjob.create", j) for j in new]
+        print("\n".join(str(j["id"]) + " " + j["description"] for j in done))
+        EOF
 
-3. Enter **Description** `pg_dump litellm-db`.
+    The program prints the ID and the description of each job, for example:
 
-4. Enter the following **Command** on one line:
+        12 pg_dump litellm-db
+        13 pg_dump pgvector
 
-        docker exec litellm-db pg_dump -U litellm -d litellm -Fc > /mnt/tank/ai/appdata/pg-dumps/litellm-db.dump.tmp && mv /mnt/tank/ai/appdata/pg-dumps/litellm-db.dump.tmp /mnt/tank/ai/appdata/pg-dumps/litellm-db.dump
+    In the API, `stdout` `true` means **Hide Standard Output** and `stderr` `false` means that
+    standard error is not hidden, so failures are reported.
 
-5. Set **Run As User** to `root`.
+2. Go to **System** > **Advanced Settings** and check the **Cron Jobs** card.
 
-6. In **Schedule**, select **Custom**, set **Minutes** to `30` and **Hours** to `23`, and click
-   **Done**.
+    The card lists `pg_dump litellm-db` and `pg_dump pgvector`, enabled, run as `root`, at
+    23:30 every day. The command of each job starts with `docker exec` and the container name and
+    ends with `&& mv`, the temporary file and the `.dump` file.
 
-7. Keep **Hide Standard Output** selected, clear **Hide Standard Error** so that failures are
-   reported, and keep **Enabled** selected.
-
-8. Click **Save**.
-
-9. Repeat steps 2 to 8 with **Description** `pg_dump pgvector` and the following **Command**:
-
-        docker exec pgvector pg_dump -U openwebui -d openwebui -Fc > /mnt/tank/ai/appdata/pg-dumps/pgvector.dump.tmp && mv /mnt/tank/ai/appdata/pg-dumps/pgvector.dump.tmp /mnt/tank/ai/appdata/pg-dumps/pgvector.dump
-
-10. The next morning, check the time stamps of the dumps:
+3. The next morning, check the time stamps of the dumps:
 
         sudo ls -l /mnt/tank/ai/appdata/pg-dumps
 
@@ -395,14 +425,19 @@ the Mac's `tar` does not accept, together with every folder that does not exist.
 
 2. Write the encrypted archive. `openssl` asks for the passphrase twice:
 
-        tar -czf - --ignore-failed-read .config/local-agent-stack .config/ssh-mcp .ssh/agent_ed25519 .ssh/agent_ed25519.pub .ssh/known_hosts .local/share/ssh-mcp local-agent-stack/evals/results local-agent-stack/evals/baselines | openssl enc -aes-256-cbc -pbkdf2 -salt -out ~/workstation-backup-$(date +%F).tar.gz.enc
+        tar -czf - --ignore-failed-read .config/local-agent-stack .config/ssh-mcp \
+            .ssh/agent_ed25519 .ssh/agent_ed25519.pub .ssh/known_hosts .local/share/ssh-mcp \
+            local-agent-stack/evals/results local-agent-stack/evals/baselines |
+            openssl enc -aes-256-cbc -pbkdf2 -salt \
+            -out ~/workstation-backup-$(date +%F).tar.gz.enc
 
     `tar` warns about a folder that does not exist yet, such as `evals/baselines` before
     Chapter 9, and leaves it out.
 
 3. List the archive's contents to check that it can be decrypted:
 
-        openssl enc -d -aes-256-cbc -pbkdf2 -in ~/workstation-backup-$(date +%F).tar.gz.enc | tar -tzf - | head -n 20
+        openssl enc -d -aes-256-cbc -pbkdf2 -in ~/workstation-backup-$(date +%F).tar.gz.enc |
+            tar -tzf - | head -n 20
 
     The list starts with `.config/local-agent-stack/` and its files.
 
@@ -434,7 +469,9 @@ passphrase.
 
 2. Check the modes of the key files and of `client.env`:
 
-        stat -c '%a %n' ~/.config/local-agent-stack/*.key ~/.config/local-agent-stack/client.env ~/.config/local-agent-stack/secrets/* ~/.ssh/agent_ed25519
+        stat -c '%a %n' ~/.config/local-agent-stack/*.key \
+            ~/.config/local-agent-stack/client.env \
+            ~/.config/local-agent-stack/secrets/* ~/.ssh/agent_ed25519
 
     Each line starts with `600`.
 
@@ -468,9 +505,10 @@ dump, one dataset from a snapshot, and only then the replica.
 
 !!! caution
     A rollback or a database restore discards every change made after the restore point. Before
-    you start, take a manual snapshot of the dataset you are about to change, for example
-    `sudo zfs snapshot tank/ai/appdata/litellm-db@before-restore`, so that you can return to the
-    current state.
+    you start, take a manual snapshot of the dataset you are about to change, so that you can
+    return to the current state. For example, for the LiteLLM database:
+
+        sudo zfs snapshot tank/ai/appdata/litellm-db@before-restore
 
 ### Restore files from a snapshot
 
@@ -487,7 +525,8 @@ directory does not appear in listings, but you can open it by its path.
 
 2. Copy the file back from the snapshot you need:
 
-        sudo cp -a /mnt/tank/ai/rag-docs/.zfs/snapshot/<snapshot>/<file> /mnt/tank/ai/rag-docs/<file>
+        sudo cp -a /mnt/tank/ai/rag-docs/.zfs/snapshot/<snapshot>/<file> \
+            /mnt/tank/ai/rag-docs/<file>
 
     Replace `<snapshot>` with a name from step 1, such as `auto-2026-11-14_09-00`, and `<file>`
     with the file's path inside the dataset.
@@ -530,7 +569,8 @@ Table: Database clients
 
 3. Restore the dump into the database:
 
-        sudo cat /mnt/tank/ai/appdata/pg-dumps/litellm-db.dump | sudo docker exec -i litellm-db pg_restore -U litellm -d litellm --clean --if-exists
+        sudo cat /mnt/tank/ai/appdata/pg-dumps/litellm-db.dump |
+            sudo docker exec -i litellm-db pg_restore -U litellm -d litellm --clean --if-exists
 
     For `pgvector`, use `pgvector.dump`, the container `pgvector`, and `-U openwebui -d openwebui`.
 
@@ -609,8 +649,10 @@ name. Restore into a new location first, then copy or move the data into place.
 
         sudo zfs list -r -o name,used,readonly tank/restore/ai
 
-    If `readonly` is `on` for a dataset you need to change, turn it off, for example
-    `sudo zfs set readonly=off tank/restore/ai/rag-docs`.
+    If `readonly` is `on` for a dataset you need to change, turn it off, for example for the
+    documents:
+
+        sudo zfs set readonly=off tank/restore/ai/rag-docs
 
 5. Copy the data you need into place with the apps stopped, for example the documents:
 
@@ -627,11 +669,14 @@ To rebuild a server from scratch, work in this order: install TrueNAS 25.10 and 
 configuration file (**System** > **Advanced Settings** > **Manage Configuration** > **Upload
 File**), which brings back the users, API keys, share, tunable, init script and tasks; create the
 pool `tank` with the datasets `tank/ai` and `tank/ai/models` (Chapter 3); restore the replica as in
-steps 1 to 4; move each restored dataset into place, for example
-`sudo zfs rename tank/restore/ai/appdata tank/ai/appdata`, and turn `readonly` off; create the
-`ai-net` network ([Create the shared Docker network](#create-the-shared-docker-network)); then
-download the models ([Download the model files](#download-the-model-files)) and install the apps
-in the order of Chapters 4 to 6: `ai-inference`, `ai-edge`, then `ai-rag` and `ai-web`.
+steps 1 to 4; move each restored dataset into place with `zfs rename`, as below, and turn
+`readonly` off; create the `ai-net` network
+([Create the shared Docker network](#create-the-shared-docker-network)); then download the models
+([Download the model files](#download-the-model-files)) and install the apps in the order of
+Chapters 4 to 6: `ai-inference`, `ai-edge`, then `ai-rag` and `ai-web`. For example, to move the
+restored `appdata` dataset into place:
+
+    sudo zfs rename tank/restore/ai/appdata tank/ai/appdata
 
 ## Test restores
 
@@ -657,14 +702,17 @@ number of tables with the live database, and deletes the scratch database.
 
 3. Restore the dump into it:
 
-        sudo cat /mnt/tank/ai/appdata/pg-dumps/litellm-db.dump | sudo docker exec -i litellm-db pg_restore -U litellm -d restore_test --no-owner
+        sudo cat /mnt/tank/ai/appdata/pg-dumps/litellm-db.dump |
+            sudo docker exec -i litellm-db pg_restore -U litellm -d restore_test --no-owner
 
-4. Count the tables in the scratch database and in the live database:
+4. Count the tables in the scratch database and in the live database. The first line stores the
+   query in the shell variable `q`:
 
-        sudo docker exec litellm-db psql -U litellm -d restore_test -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'"
-        sudo docker exec litellm-db psql -U litellm -d litellm -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'"
+        q="SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'"
+        sudo docker exec litellm-db psql -U litellm -d restore_test -Atc "$q"
+        sudo docker exec litellm-db psql -U litellm -d litellm -Atc "$q"
 
-    Both commands print the same number, greater than zero.
+    Both `psql` commands print the same number, greater than zero.
 
 5. Delete the scratch database:
 
